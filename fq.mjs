@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+/**
+ * FocusQueue from the terminal. Uses the same core as the server, so every
+ * rule (idempotency, validation, one current task) applies here too.
+ */
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { getBackupDir, getDataDir } from './path-resolver.mjs';
+
+const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
+
+  focus                         Show the current task
+  start | pause | skip          Act on the current task
+  done [--notes "..."] [--outcome recalled|helped|failed]
+  later [15m|1h|tomorrow]       Bring the current task back later
+  capture "text" [--as task|planning]
+  queue                         Ready tasks and why the others are not
+  reviews                       Review series and their due dates
+  today [--date YYYY-MM-DD]     Daily record
+  export --from D --to D [--format md|csv] [--out FILE]
+
+  plans                         Open drafts
+  plan <id>                     Show one draft
+  plan <id> payload             What Claude would receive for it
+  plan <id> import <file.json>  Validate a plan and save it as a draft
+  plan <id> catalog             Draft from the local system design catalog
+  plan <id> accept [--keys a,b] [--start [--switch]]
+  categories                    Valid category paths for plans
+  category "Area/Name"          Add a category
+
+  backup                        Save a backup now
+  backups                       List backups
+  restore <name>                Replace live data (stop the server first)
+
+  --json                        Machine-readable output`;
+
+const { values: o, positionals: [cmd, ...rest] } = parseArgs({
+  allowPositionals: true,
+  options: {
+    json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, as: { type: 'string' }, notes: { type: 'string' }, outcome: { type: 'string' },
+    date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, format: { type: 'string' }, out: { type: 'string' },
+    keys: { type: 'string' }, start: { type: 'boolean' }, switch: { type: 'boolean' },
+  },
+});
+if (!cmd || o.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+
+const { Ctx, AppError } = await import('./server/context.ts');
+const { Store } = await import('./server/db.ts');
+const focus = await import('./server/focus.ts');
+const { capture } = await import('./server/capture.ts');
+const plans = await import('./server/plans.ts');
+const history = await import('./server/history.ts');
+const { listReviews } = await import('./server/reviews.ts');
+const { categories, createCategory, ensureInbox } = await import('./server/tasks.ts');
+const backups = await import('./server/backup.ts');
+const { planPayload } = await import('./server/ai.ts');
+const { reconcileDaily } = await import('./server/daily.ts');
+const { isDate, localDate, localTime } = await import('./server/time.ts');
+
+const dataDir = getDataDir();
+const ctx = new Ctx(new Store(join(dataDir, 'focusqueue.db')), { backupDir: getBackupDir() });
+ensureInbox(ctx);
+
+const fail = (message) => { throw new AppError(422, 'usage', message); };
+const print = (data, text) => console.log(o.json ? JSON.stringify(data, null, 2) : text);
+const when = (ms) => `${localDate(ms, ctx.zone)} ${localTime(ms, ctx.zone)}`;
+
+function showFocus(message) {
+  const f = focus.viewFocus(ctx);
+  const t = f.current;
+  print(f, [message, t
+    ? [`${t.running ? 'Working on' : 'Now'}: ${t.title}`, `  ${t.area} / ${t.category}${t.estimate ? `, ${t.estimate} min` : ''}`, t.doneWhen && `  Done when: ${t.doneWhen}`, `  Why now: ${t.reason}`].filter(Boolean).join('\n')
+    : f.nextRelease ? `Nothing is ready. Next: “${f.nextRelease.title}” at ${when(f.nextRelease.at)}` : `No current task (${f.state.replace('_', ' ')})`].filter(Boolean).join('\n'));
+}
+function act(action, options = {}) {
+  const f = focus.viewFocus(ctx);
+  if (!f.current) fail('There is no current task');
+  const r = focus.act(ctx, { action, taskId: f.current.id, revision: f.revision, commandId: randomUUID(), options });
+  reconcileDaily(ctx);
+  showFocus(r.message);
+}
+const showDraft = (p) => {
+  const d = p.draft;
+  if (!d) return print(p, `Plan ${p.id} (${p.status}): ${p.input}\nNo draft yet.`);
+  print(p, [`Plan ${p.id}: ${d.goal}`, `${d.items.length} exercises, ${d.cardCount} cards, ${d.totalMinutes} min`, ...d.questions.map((q) => `? ${q}`), ...d.notes.map((n) => `! ${n}`),
+    ...d.items.flatMap((i) => [`\n[${i.key}] ${i.title}  (${i.category})`, ...i.cards.map((c) => `   ${String(c.estimateMinutes).padStart(3)} min  ${c.title}`), ...i.issues.map((x) => `   ! ${x}`), ...(i.match?.state === 'open' ? [`   = already queued as “${i.match.title}”`] : [])])].join('\n'));
+};
+
+const commands = {
+  focus() { focus.reconcile(ctx); showFocus(); },
+  start: () => act('start'), pause: () => act('pause'), skip: () => act('skip'),
+  done: () => act('done', { ...(o.notes ? { notes: o.notes } : {}), ...(o.outcome ? { outcome: o.outcome } : {}) }),
+  later: () => act('later', { preset: ['15m', '1h', 'tomorrow'].includes(rest[0] ?? '1h') ? rest[0] ?? '1h' : fail('Use 15m, 1h or tomorrow') }),
+  capture() {
+    if (!rest.length) fail('Pass the text to capture');
+    if (o.as && !['task', 'planning'].includes(o.as)) fail('--as takes task or planning');
+    const r = capture(ctx, { text: rest.join(' '), requestId: randomUUID(), as: o.as ?? 'auto' });
+    focus.reconcile(ctx);
+    const open = 'Open the app to finish it, or pass --as task to save it as written.';
+    print(r, { task: () => `Saved: ${r.task.title} (${r.interpreted.join(', ')})`, planning: () => `${r.topics ? `Topics: ${r.topics.join(', ')}. ` : ''}Saved as plan ${r.captureId}. Next: fq plan ${r.captureId} catalog, or import a plan.`,
+      confirm: () => `Not added yet. ${r.questions.join(' ')} ${open}`, duplicate: () => `Not added. “${r.existing.title}” is already open.`,
+      routine: () => `This looks like a routine. ${open}`, command: () => `This looks like a command: ${r.command.label}. ${open}` }[r.kind]());
+  },
+  queue() {
+    focus.reconcile(ctx);
+    const q = focus.viewQueue(ctx);
+    print(q, [...q.eligible.map((t) => `${String(t.rank).padStart(3)}. ${t.title}\n     ${t.effectivePriority}, ${t.area} / ${t.category}. ${t.reason}`), ...q.excluded.map((t) => `  -  ${t.title}\n     ${t.reason}`)].join('\n') || 'The queue is empty');
+  },
+  reviews() {
+    const r = listReviews(ctx);
+    print(r, r.map((x) => `${x.title}: ${x.passed}/${x.rounds} (${x.states.join(', ')})${x.nextDue ? `, next ${x.nextDue}` : ''}`).join('\n') || 'No reviews yet');
+  },
+  today() {
+    const date = o.date ?? ctx.today();
+    if (!isDate(date)) fail('Use a date like 2026-12-29');
+    const day = history.viewDay(ctx, date);
+    print(day, history.toMarkdown([day]));
+  },
+  export() {
+    const from = o.from ?? ctx.today();
+    const to = o.to ?? from;
+    if (!isDate(from) || !isDate(to)) fail('Use dates like 2026-12-29');
+    if (o.format && !['md', 'csv'].includes(o.format)) fail('--format takes md or csv');
+    const days = history.range(ctx, from, to);
+    const text = o.format === 'csv' ? history.toCsv(days) : history.toMarkdown(days);
+    if (!o.out) return process.stdout.write(text);
+    if (existsSync(o.out)) fail(`${o.out} already exists`);
+    writeFileSync(o.out, text, { mode: 0o600 });
+    console.log(`Wrote ${resolve(o.out)}`);
+  },
+  plans() { const p = plans.listPlans(ctx); print(p, p.map((x) => `${x.id}: ${x.draft?.goal ?? x.input}`).join('\n') || 'No open plans'); },
+  plan() {
+    const id = Number(rest[0]);
+    if (!Number.isInteger(id)) fail('Pass a plan ID. “fq plans” lists them.');
+    const save = (raw, source) => { plans.saveDraft(ctx, id, raw, source); showDraft(plans.viewPlan(ctx, id)); };
+    switch (rest[1]) {
+      case undefined: return showDraft(plans.viewPlan(ctx, id));
+      case 'payload': return console.log(JSON.stringify(planPayload(ctx, plans.getCapture(ctx, id)), null, 2));
+      case 'catalog': return save(plans.catalogPlan(ctx, plans.getCapture(ctx, id)), 'catalog');
+      case 'import': {
+        if (!rest[2]) fail('Pass a JSON file');
+        let raw;
+        try { raw = JSON.parse(readFileSync(rest[2], 'utf8')); } catch (e) { fail(`Could not read ${rest[2]}: ${e.message}`); }
+        return save(raw, 'import');
+      }
+      case 'accept': {
+        const { draft } = plans.viewPlan(ctx, id);
+        if (!draft) fail('This plan has no draft');
+        const keys = o.keys ? o.keys.split(',') : plans.autoKeys(draft);
+        if (!keys.length) fail(`Nothing can be added yet. “fq plan ${id}” shows what each item needs.`);
+        const r = plans.acceptPlan(ctx, id, { keys, mode: o.start ? 'start' : 'queue', ...(o.switch ? { current: 'switch' } : {}), commandId: randomUUID() });
+        focus.reconcile(ctx);
+        return print(r, `${r.added} added as ${r.cards} cards, ${r.linked.length} already queued, ${r.held.length} held for review, ${r.remaining} still in draft`);
+      }
+      default: return fail(`Unknown plan command: ${rest[1]}`);
+    }
+  },
+  categories() { const c = categories(ctx).filter((x) => !x.archived).map((x) => x.path); print(c, c.join('\n')); },
+  category() {
+    const [area, name, extra] = (rest[0] ?? '').split('/').map((s) => s.trim());
+    if (!area || !name || extra !== undefined) fail('Pass a path like "Personal/Home"');
+    print({ id: createCategory(ctx, { area, name }) }, `Added ${area}/${name}`);
+  },
+  backup() { const name = backups.manualBackup(ctx); print({ name }, `Saved ${join(getBackupDir(), name)}`); },
+  backups() { const b = backups.listBackups(ctx); print(b, b.map((x) => `${x.name}  ${Math.ceil(x.size / 1024)} KB`).join('\n') || 'No backups yet'); },
+  restore() {
+    if (!rest[0]) fail('Name a backup. “fq backups” lists them.');
+    const pid = existsSync(join(dataDir, 'server.pid')) && Number(readFileSync(join(dataDir, 'server.pid'), 'utf8'));
+    let running = false;
+    try { if (pid) { process.kill(pid, 0); running = true; } } catch { /* the PID file is stale */ }
+    if (running) fail('Stop the FocusQueue server first, or restore from Settings > Backups');
+    const { safety } = backups.restoreByName(ctx, rest[0]);
+    print({ safety }, `Restored ${rest[0]}. Your previous data is in ${safety}`);
+  },
+};
+
+try {
+  if (!Object.hasOwn(commands, cmd)) fail(`Unknown command: ${cmd}. Run with --help.`);
+  commands[cmd]();
+} catch (e) {
+  if (!(e instanceof AppError)) throw e;
+  if (o.json) console.log(JSON.stringify({ error: e.code, message: e.message }));
+  else console.error(e.code === 'confirm_scope' ? `${e.message} Add --switch to switch now.` : e.message);
+  process.exitCode = 1;
+} finally {
+  ctx.db.close();
+}

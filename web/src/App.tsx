@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError, newId, type ActionOptions, type Action, type Catalog, type State } from './api.ts';
+import { Capture } from './Capture.tsx';
+import { Focus } from './Focus.tsx';
+import { Plans } from './Plans.tsx';
+import { Queue } from './Queue.tsx';
+import { Reviews } from './Reviews.tsx';
+import { Settings } from './Settings.tsx';
+import { Setup } from './Setup.tsx';
+import { Today } from './Today.tsx';
+import { Context, Dialog, type AppContext, type Confirmation, type Toast } from './ui.tsx';
+
+const route = () => location.hash.replace(/^#\/?/, '').split('/');
+
+export function App() {
+  const [state, setState] = useState<State | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [path, setPath] = useState(route);
+  const [offline, setOffline] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const latest = useRef<State | null>(null);
+  latest.current = state;
+
+  const refresh = useCallback(async () => {
+    if (pending.current) return;
+    try {
+      const next = await api<State>('GET', '/focus');
+      if (!pending.current) setState(next);
+      setOffline(null);
+    } catch (e) { setOffline((e as Error).message); }
+  }, []);
+  const reloadCatalog = useCallback(async () => setCatalog(await api<Catalog>('GET', '/categories')), []);
+
+  useEffect(() => {
+    void refresh();
+    reloadCatalog().catch(() => {});
+    const timer = setInterval(refresh, 15_000);
+    const onHash = () => setPath(route());
+    window.addEventListener('focus', refresh);
+    window.addEventListener('hashchange', onHash);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('hashchange', onHash); };
+  }, [refresh, reloadCatalog]);
+
+  // Wake exactly when the next waiting task is released.
+  const release = state?.focus.current ? null : state?.focus.nextRelease?.at;
+  useEffect(() => {
+    if (!release) return;
+    const t = setTimeout(refresh, Math.min(Math.max(release - Date.now() + 300, 500), 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [release, refresh]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.undo ? 12_000 : 6_000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const app = useMemo<AppContext | null>(() => {
+    if (!state || !catalog) return null;
+    const fail = (e: unknown) => {
+      setToast({ text: e instanceof Error ? e.message : 'Something went wrong', tone: 'error' });
+      if (e instanceof ApiError && e.code.startsWith('stale')) { pending.current = false; void refresh(); }
+    };
+    const act = async (action: Action, options?: ActionOptions, taskId?: number): Promise<any> => {
+      // Repeated keystrokes while a transition is in flight are ignored.
+      if (pending.current) return undefined;
+      pending.current = true;
+      setBusy(true);
+      const retry = (extra: ActionOptions) => () => { void act(action, { ...options, ...extra }, taskId); };
+      try {
+        const r = await api('POST', '/focus/actions', { action, options, taskId, revision: latest.current!.focus.revision, commandId: newId() });
+        setState({ focus: r.focus, today: r.today });
+        if (r.message || r.warnings?.length) setToast({ text: [r.message, ...(r.warnings ?? [])].filter(Boolean).join(' ') });
+        return r;
+      } catch (e) {
+        const code = e instanceof ApiError ? e.code : '';
+        const title = (e as Error).message;
+        if (code === 'confirm_switch' || code === 'confirm_pin') setConfirmation({ title, options: [{ label: code === 'confirm_pin' ? 'Replace pin' : 'Switch', run: retry({ confirm: true }) }] });
+        else if (code === 'confirm_scope') setConfirmation({ title, options: [{ label: 'Finish it first', run: retry({ current: 'keep' }) }, { label: 'Switch now', run: retry({ current: 'switch' }) }] });
+        else if (code === 'needs_reconciliation' && action === 'reopen') setConfirmation({ title, options: [{ label: 'Remove credit only', run: retry({ keepLater: true }) }] });
+        else fail(e);
+        return undefined;
+      } finally {
+        pending.current = false;
+        setBusy(false);
+      }
+    };
+    return {
+      state, catalog, busy, setState, refresh, reloadCatalog, act, toast: setToast, confirm: setConfirmation,
+      attempt: async (fn) => { try { return await fn(); } catch (e) { fail(e); return undefined; } },
+    };
+  }, [state, catalog, busy, refresh, reloadCatalog]);
+
+  if (!app) return <main className="page center"><p className="empty">{offline ?? 'Loading…'}</p></main>;
+  if (!app.state.focus.setupDone) return <Context.Provider value={app}><Setup /></Context.Provider>;
+
+  const [view = '', arg] = path;
+  const page = view === 'queue' ? <Queue /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
+    : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'areas'} /> : <Focus />;
+  const link = (to: string, text: string) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}</a>;
+  return (
+    <Context.Provider value={app}>
+      <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
+      <header className="top">
+        <a className="brand" href="#/" aria-label="FocusQueue, back to the current task"><img src="/icon.svg" alt="" width={22} height={22} />{view !== '' && <span>Back to focus</span>}</a>
+        <Capture />
+      </header>
+      {offline && <p className="banner error" role="alert">{offline}</p>}
+      <main id="main" tabIndex={-1} className={view === '' ? 'page focus-page' : 'page'}>{page}</main>
+      <footer className="foot"><nav aria-label="Main">{link('queue', 'Queue')}{link('today', 'Today')}{link('settings', 'Settings')}</nav></footer>
+      <div aria-live="polite">
+        {toast && (
+          <div className={`toast ${toast.tone ?? ''}`}>
+            <span>{toast.text}</span>
+            {toast.undo && <button className="link" onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
+            <button className="link" aria-label="Dismiss message" onClick={() => setToast(null)}>✕</button>
+          </div>
+        )}
+      </div>
+      {confirmation && (
+        <Dialog title={confirmation.title} onClose={() => setConfirmation(null)}>
+          <div className="row end">
+            <button onClick={() => setConfirmation(null)}>Cancel</button>
+            {confirmation.options.map((o, i) => <button key={o.label} className={i === confirmation.options.length - 1 ? 'primary' : ''} onClick={() => { setConfirmation(null); o.run(); }}>{o.label}</button>)}
+          </div>
+        </Dialog>
+      )}
+    </Context.Provider>
+  );
+}

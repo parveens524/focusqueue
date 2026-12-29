@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.DS_Store
+
+# User layer: personal data never enters git (see DATA_CONTRACT.md)
+.env
+data/*
+!data/.gitkeep
+backups/*
+!backups/.gitkeep
+exports/
+modes/_custom.md
+.focusqueue-data
+.claude/settings.local.json
