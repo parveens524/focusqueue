@@ -89,14 +89,39 @@ function interpret(ctx: Ctx, row: Row, text: string, input: CaptureInput): Captu
   }
   const before = readFocus(ctx).current_id;
   reconcile(ctx);
-  const c = cats.find((x) => x.id === categoryId)!;
+  const interpreted = describeTask(ctx, q, cats.find((x) => x.id === categoryId)!.path);
+  return { kind: 'task', captureId, task: viewTask(ctx, getTask(ctx, id), cats), interpreted, queuedNext: before !== null && viewFocus(ctx).next?.id === id };
+}
+
+function describeTask(ctx: Ctx, q: QuickTask, path: string): string[] {
   const fmt = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: ctx.zone, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(ms);
-  const interpreted = [c.path.replace('/', ' / ')];
+  const interpreted = [path.replace('/', ' / ')];
   if (q.availableAt) interpreted.push(`Available ${fmt(q.availableAt)}`);
   if (q.dueAt) interpreted.push(`Due ${fmt(q.dueAt)}`);
   if (q.estimate) interpreted.push(`${q.estimate} min`);
   if (q.priority) interpreted.push(`${q.priority[0]!.toUpperCase()}${q.priority.slice(1)} priority`);
-  return { kind: 'task', captureId, task: viewTask(ctx, getTask(ctx, id), cats), interpreted, queuedNext: before !== null && viewFocus(ctx).next?.id === id };
+  return interpreted;
+}
+
+/** What capture would make of this text. Reads only, so it is safe to call while someone types. */
+export function preview(ctx: Ctx, input: string): { kind: 'task' | 'planning' | 'routine' | 'command' | 'problem'; text: string } {
+  const text = input.trim();
+  const cats = categories(ctx);
+  try {
+    const command = parseCommand(ctx, text);
+    if (command) return { kind: 'command', text: command.label };
+    const topics = parseTopics(text);
+    requireTopicCount(topics);
+    if (topics.length) return { kind: 'planning', text: `${topics.length === 1 ? 'Topic' : `${topics.length} topics`}: ${topics.join(', ')}. ${ctx.settings.ai.enabled ? 'Claude plans it and adds the cards to your queue.' : 'Claude is off, so only the local catalog can plan it.'}` };
+    if (looksLikePlanning(text)) return { kind: 'planning', text: 'This reads as a goal. You can plan it before anything is added.' };
+    const routine = parseRoutine(text, cats);
+    if (routine) return { kind: 'routine', text: `This reads as a routine: ${routine.title}` };
+  } catch (e) {
+    if (e instanceof AppError) return { kind: 'problem', text: e.message };
+    throw e;
+  }
+  const q = parseQuick(text, ctx.now(), ctx.zone, cats);
+  return { kind: 'task', text: `Reads as: ${describeTask(ctx, q, cats.find((c) => c.id === q.categoryId)?.path ?? 'Inbox').join(', ')}${q.uncertain.length ? '. You will be asked to check the details.' : ''}` };
 }
 
 export function parseCommand(ctx: Ctx, text: string): AppCommand | null {

@@ -13,9 +13,9 @@ export function Plans({ id }: { id: number | null }) {
   return (
     <>
       <div className="head"><h1>Plans</h1><a href="#/queue">Back to queue</a></div>
-      {list.plans.length === 0 ? <Empty>No drafts. Describe a goal in the box above, such as “Give me 12 systems to design”.</Empty>
-        : <ul className="list">{list.plans.map((p) => <li key={p.id} className="item"><div className="grow"><a href={`#/plans/${p.id}`}>{p.draft?.goal ?? p.input}</a><p className="small muted">{p.draft ? `${p.draft.items.length} left in draft, ${p.draft.cardCount} cards` : 'Not planned yet'}</p></div></li>)}</ul>}
-      {list.goals.length > 0 && <section><h2>Goals</h2><ul className="list">{list.goals.map((g) => <li key={g.id} className="item"><span className="grow">{g.title}</span><button onClick={() => setExtend(g)}>Extend plan</button><button className="quiet" onClick={async () => { if (await app.act('scope', { scope: { goalId: g.id } })) location.hash = '#/'; }}>Focus on this</button></li>)}</ul></section>}
+      {list.plans.length === 0 ? <Empty>No drafts. Describe a goal in the box below, such as “Give me 12 systems to design”.</Empty>
+        : <ul className="list sheet">{list.plans.map((p) => <li key={p.id} className="item"><div className="grow"><a href={`#/plans/${p.id}`}>{p.draft?.goal ?? p.input}</a><p className="small muted">{p.draft ? `${p.draft.items.length} left in draft, ${p.draft.cardCount} cards` : 'Not planned yet'}</p></div></li>)}</ul>}
+      {list.goals.length > 0 && <section><h2>Goals</h2><ul className="list sheet">{list.goals.map((g) => <li key={g.id} className="item"><span className="grow">{g.title}</span><button onClick={() => setExtend(g)}>Extend plan</button><button className="quiet" onClick={async () => { if (await app.act('scope', { scope: { goalId: g.id } })) location.hash = '#/'; }}>Focus on this</button></li>)}</ul></section>}
       {extend && <Extend goal={extend} onClose={() => setExtend(null)} />}
     </>
   );
@@ -66,7 +66,7 @@ function Plan({ id }: { id: number }) {
   return (
     <>
       <div className="head"><h1>{plan.draft?.goal ?? (plan.status === 'accepted' ? 'Plan added' : 'Plan this')}</h1><a href="#/plans">All plans</a></div>
-      {plan.input && <blockquote>{plan.input}</blockquote>}
+      {plan.input && <p className="quote">“{plan.input}”</p>}
       {error && <p className="banner error" role="alert">{error}</p>}
       {working ? <p className="banner" role="status">Planning{plan.topics.length > 0 && ` ${plan.topics.length === 1 ? plan.topics[0] : `${plan.topics.length} topics`}`}… You can keep working, and the cards will join your queue. <button className="link" onClick={() => working.abort()}>Cancel</button></p> : plan.status !== 'accepted' && (
         <div className="actions">
@@ -120,6 +120,7 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
   };
   const chosen = d.items.filter((i) => picked.includes(i.key));
   const minutes = chosen.flatMap((i) => i.cards).reduce((n, c) => n + c.estimateMinutes, 0);
+  const budget = d.brief.budgetMinutes;
   const needs = new Map<string, string>();
   for (const i of d.items) for (const c of i.cards) needs.set(c.ref, c.title);
 
@@ -129,7 +130,15 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
       {d.notes.map((n) => <p key={n} className="banner">{n}</p>)}
       {d.brief.assumptions.length > 0 && <ul className="small muted assume">{d.brief.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
       <p>{d.items.length} exercise{d.items.length === 1 ? '' : 's'}, {d.cardCount} cards, {d.totalMinutes} minutes. {[...new Set(d.items.flatMap((i) => i.tags))].length > 0 && <span className="muted">Covers {[...new Set(d.items.flatMap((i) => i.tags))].join(', ')}.</span>}</p>
-      <ul className="list">
+      <div className="row between"><strong>{chosen.length} selected, {budget ? `${minutes} of ${budget} minutes` : `${minutes} minutes`}</strong>{budget && <strong>{minutes > budget ? `${minutes - budget} min over` : minutes < budget ? `${budget - minutes} min free` : 'Fits exactly'}</strong>}</div>
+      <div className="budget" aria-hidden="true">{chosen.map((i) => <span key={i.key} style={{ width: `calc(${(i.cards.reduce((n, c) => n + c.estimateMinutes, 0) / Math.max(budget ?? 0, minutes, 1)) * 100}% - 3px)` }} />)}</div>
+      <div className="actions">
+        <button className="primary" disabled={!chosen.length} onClick={() => void accept('start')}>Start this plan</button>
+        <button disabled={!chosen.length} onClick={() => void accept('queue')}>Add to queue</button>
+        <button className="quiet" onClick={() => void accept('queue', undefined, d.items.map((i) => i.key))}>Add all</button>
+        <a href="#/plans">Keep as draft</a>
+      </div>
+      <ul className="list sheet">
         {d.items.map((i, n) => (
           <li key={i.key} className="item block">
             <div className="row between">
@@ -157,13 +166,6 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
           </li>
         ))}
       </ul>
-      <div className="selection sticky">
-        <span>{chosen.length} selected · {minutes} min</span>
-        <button className="primary" disabled={!chosen.length} onClick={() => void accept('queue')}>Add selected</button>
-        <button disabled={!chosen.length} onClick={() => void accept('start')}>Start this plan</button>
-        <button className="quiet" onClick={() => void accept('queue', undefined, d.items.map((i) => i.key))}>Add all</button>
-        <a href="#/plans">Keep as draft</a>
-      </div>
     </>
   );
 }
@@ -182,6 +184,7 @@ function CardRow({ c, last, needs, change }: { c: Card; last: boolean; needs: st
       </form></li>
     );
   }
+  const by = (n: number): Change => (cards, i) => { cards[i] = { ...c, estimateMinutes: Math.max(5, c.estimateMinutes + n) }; return cards; };
   const split: Change = (cards, i) => {
     const a = Math.ceil(c.estimateMinutes / 2);
     const ref = `${c.ref}-${crypto.randomUUID().slice(0, 6)}`;
@@ -199,9 +202,12 @@ function CardRow({ c, last, needs, change }: { c: Card; last: boolean; needs: st
   };
   return (
     <li>
-      <span>{c.title} <span className="muted">· {c.estimateMinutes} min{c.partTitle && ` · Part ${c.part}, ${c.partTitle}`}{c.priority && ` · ${c.priority}`}</span></span>
-      <p className="small">Done when: {c.doneWhen}{needs.length > 0 && <span className="muted"> · Needs “{needs.join('”, “')}” first</span>}</p>
-      <span className="inline small"><button className="link" onClick={() => setEditing(true)}>Edit</button>{c.estimateMinutes > 1 && <button className="link" onClick={() => change(split)}>Split</button>}{!last && <button className="link" onClick={() => change(merge)}>Merge with next</button>}</span>
+      <div className="grow">
+        <strong>{c.title}</strong>
+        <p className="muted">Done when: {c.doneWhen}{c.partTitle && ` Part ${c.part}, ${c.partTitle}.`}{c.priority && ` Priority: ${c.priority}.`}{needs.length > 0 && ` Opens after “${needs.join('”, “')}”.`}</p>
+        <span className="inline"><button className="link" onClick={() => setEditing(true)}>Edit</button>{c.estimateMinutes > 1 && <button className="link" onClick={() => change(split)}>Split</button>}{!last && <button className="link" onClick={() => change(merge)}>Merge with next</button>}</span>
+      </div>
+      <span className="stepper"><button aria-label={`Five minutes less for ${c.title}`} disabled={c.estimateMinutes <= 5} onClick={() => change(by(-5))}>−</button><span>{c.estimateMinutes} min</span><button aria-label={`Five minutes more for ${c.title}`} onClick={() => change(by(5))}>+</button></span>
     </li>
   );
 }
