@@ -5,6 +5,7 @@ import { viewFocus } from '../server/focus.ts';
 import { saveInterview } from '../server/interviews.ts';
 import { parseFeed, pickArticle, refresh, setArticleState, checkSource, type Fetcher } from '../server/reading.ts';
 import { rank } from '../server/selection.ts';
+import { patchTask } from '../server/tasks.ts';
 import { ist, world, type World } from './helpers.ts';
 
 const order = (w: World) => rank(w.ctx).eligible.map((r) => r.task.title);
@@ -105,6 +106,36 @@ test('T34 RDS without a definition asks, and never guesses', () => {
   assert.equal(slot(w, 'rds').status, 'planned');
   assert.equal(w.count('task'), 1, 'unfinished work rolls forward');
   assert.equal(w.ctx.db.get("SELECT status FROM daily_slot WHERE local_date = '2026-12-29'")!.status, 'missed');
+});
+
+test('one DSA task is created each day, and a renamed one still counts', () => {
+  const w = world();
+  only(w, 'dsa');
+  const first = slot(w, 'dsa');
+  assert.equal(first.status, 'planned');
+  assert.equal(slot(w, 'dsa').taskId, first.taskId);
+  assert.equal(w.count('task'), 1, 'one task, however often it is checked');
+  const task = w.ctx.db.get('SELECT title, category_id FROM task WHERE id = ?', first.taskId!)!;
+  assert.deepEqual([task.title, task.category_id], ['DSA problem: replace this with today’s problem', w.cat('DSA')]);
+
+  patchTask(w.ctx, first.taskId!, w.ctx.db.get('SELECT revision FROM task WHERE id = ?', first.taskId!)!.revision, { title: 'Solve Two Sum' });
+  assert.equal(w.current(), 'Solve Two Sum');
+  w.do('done');
+  assert.equal(slot(w, 'dsa').status, 'done');
+  assert.equal(w.count('task'), 1, 'finishing it does not add another today');
+
+  w.at('2026-12-30', '09:00');
+  assert.notEqual(slot(w, 'dsa').taskId, first.taskId);
+  w.at('2026-12-31', '09:00');
+  slot(w, 'dsa');
+  assert.equal(w.count('task'), 2, 'an unfinished one rolls forward');
+
+  w.do('cancel', {}, slot(w, 'dsa').taskId!);
+  assert.equal(slot(w, 'dsa').status, 'deferred');
+  assert.equal(w.count('task'), 2, 'canceling it does not add a replacement the same day');
+  w.at('2027-01-01', '09:00');
+  assert.equal(slot(w, 'dsa').status, 'planned');
+  assert.equal(w.count('task'), 3);
 });
 
 test('an empty design slot uses the catalog only with approval', () => {

@@ -255,7 +255,7 @@ function Daily() {
             <label className="inline">Minutes <input className="tiny" type="number" min={1} max={1440} defaultValue={t.minutes} onBlur={(e) => { const n = Number(e.target.value); if (n > 0 && n !== t.minutes) void save(t.id, { minutes: n }); }} /></label></div>
           {t.kind === 'custom' && <>
             <Field label={`What does ${t.label} mean?`} hint="No task is created until you say."><input defaultValue={t.definition ?? ''} placeholder="For example: review one database topic" onBlur={(e) => { if (e.target.value !== (t.definition ?? '')) void save(t.id, { definition: e.target.value.trim() || null }); }} /></Field>
-            <Field label="Category"><CategorySelect value={t.categoryId} empty="Inbox" onChange={(categoryId) => void save(t.id, { categoryId })} /></Field>
+            <Field label="Category"><CategorySelect value={t.categoryId} empty={t.id === 'dsa' ? 'DSA' : 'Inbox'} onChange={(categoryId) => void save(t.id, { categoryId })} /></Field>
           </>}
           {t.kind === 'design' && <label className="check"><input type="checkbox" checked={!!t.catalogApproved} onChange={(e) => void save(t.id, { catalogApproved: e.target.checked })} /> When nothing is queued, add an exercise from the local catalog</label>}
           {t.kind === 'topic' && <p className="small muted">Takes the next ready card from the topics you added.</p>}

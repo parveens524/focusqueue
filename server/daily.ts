@@ -64,6 +64,10 @@ export function reconcileDaily(ctx: Ctx): void {
         if (s!.status !== 'planned') setSlot(ctx, today, target.id, 'planned', linked.id, null);
         continue;
       }
+      if (target.kind === 'custom' && linked?.status === 'canceled') {
+        setSlot(ctx, today, target.id, 'deferred', linked.id, 'You canceled today’s task. A new one is added tomorrow.');
+        continue;
+      }
       fill(ctx, today, target, eligible);
     }
   });
@@ -88,8 +92,8 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     if (!target.definition) return setSlot(ctx, today, target.id, 'needs_definition', null, `What should “${target.label}” mean each day? Define it once.`);
     const open = ctx.db.get(`SELECT t.id FROM daily_slot s JOIN task t ON t.id = s.task_id WHERE s.target = ? AND t.status = 'open' ORDER BY s.local_date DESC LIMIT 1`, target.id);
     const id = open?.id ?? createTask(ctx, {
-      title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: `Spend ${target.minutes} minutes and note one result`,
-      categoryId: target.categoryId ?? ensureInbox(ctx), follow: { mode: 'none' },
+      title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: target.id === 'dsa' ? 'The solution passes, and its time and space complexity are written down' : `Spend ${target.minutes} minutes and note one result`,
+      categoryId: target.categoryId ?? (target.id === 'dsa' ? findCategory(ctx, 'DSA')?.id : null) ?? ensureInbox(ctx), follow: { mode: 'none' },
     });
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
