@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, type Priority, type QueueView } from './api.ts';
+import { startSelection } from './Capture.tsx';
+import { CategorySelect, DateTime, Dialog, Empty, Field, FollowSelect, formatWhen, place, PriorityBadge, PrioritySelect, useApp } from './ui.tsx';
+
+type Task = QueueView['eligible'][number] | QueueView['excluded'][number];
+const GROUPS: Record<string, string> = {
+  waiting: 'Waiting', blocked: 'Blocked', filtered: 'Hidden by the current filter', unestimated: 'No estimate', skipped: 'Skipped once', paused: 'Paused or archived',
+};
+
+export function Queue() {
+  const app = useApp();
+  const { focus } = app.state;
+  const [q, setQ] = useState<QueueView | null>(null);
+  const [filter, setFilter] = useState({ goalId: '', categoryId: '', tag: '', maxMinutes: '', kind: '' });
+  const [picked, setPicked] = useState<number[]>([]);
+  const [editing, setEditing] = useState<number | null>(null);
+  const load = useCallback(async () => {
+    const params = new URLSearchParams(Object.entries(filter).filter(([, v]) => v));
+    const r = await app.attempt(() => api<QueueView>('GET', `/queue?${params}`));
+    if (r) setQ(r);
+    // app changes on every render of the shell; the filter and revision decide when to reload.
+    // eslint-disable-next-line
+  }, [filter]);
+  useEffect(() => { void load(); }, [load, focus.revision]);
+  if (!q) return <Empty>Loading…</Empty>;
+
+  const all: Task[] = [...q.eligible, ...q.excluded];
+  const tags = [...new Set(all.flatMap((t) => t.tags))].sort();
+  const chosen = all.filter((t) => picked.includes(t.id));
+  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const start = async (id: number) => { if (await app.act('choose', {}, id)) location.hash = '#/'; };
+  const set = (k: keyof typeof filter) => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value });
+
+  return (
+    <>
+      <div className="head"><h1>Queue</h1><nav className="inline"><a href="#/plans">Plans</a><a href="#/reviews">Reviews</a></nav></div>
+      {focus.current && <p className="now">Now: <a href="#/">{focus.current.title}</a></p>}
+      <div className="filters">
+        <select aria-label="Goal" value={filter.goalId} onChange={set('goalId')}><option value="">Any goal</option>{q.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
+        <CategorySelect value={Number(filter.categoryId) || null} empty="Any category" onChange={(v) => setFilter({ ...filter, categoryId: v ? String(v) : '' })} />
+        <select aria-label="Tag" value={filter.tag} onChange={set('tag')}><option value="">Any tag</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
+        <select aria-label="Duration" value={filter.maxMinutes} onChange={set('maxMinutes')}><option value="">Any length</option>{[10, 15, 30, 60].map((n) => <option key={n} value={n}>Up to {n} min</option>)}</select>
+        <select aria-label="Type" value={filter.kind} onChange={set('kind')}><option value="">Tasks and reviews</option><option value="task">Tasks</option><option value="review">Reviews</option><option value="followup">Follow-ups</option></select>
+      </div>
+      <FocusScope />
+      {chosen.length > 0 && (
+        <div className="selection" role="status">
+          <span>{chosen.length} selected · {chosen.reduce((n, t) => n + (t.estimate ?? 0), 0)} min</span>
+          <button className="primary" onClick={() => void startSelection(app, picked)}>Focus on selection</button><button className="link" onClick={() => setPicked([])}>Clear</button>
+        </div>
+      )}
+      {q.eligible.length === 0 ? <Empty>Nothing else is ready.</Empty> : (
+        <ol className="list">
+          {q.eligible.map((t) => (
+            <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} zone={focus.zone}
+              note={`${t.reason}${t.stale ? ' Ready for over a week. Still worth doing?' : ''}`} badge={<PriorityBadge value={t.effectivePriority} />}>
+              <button onClick={() => void start(t.id)}>Start now</button>
+              {q.pinId === t.id ? <button className="quiet" onClick={() => void app.act('unpin')}>Unpin</button> : <button className="quiet" onClick={() => void app.act('pin', {}, t.id)}>Pin next</button>}
+            </Row>
+          ))}
+        </ol>
+      )}
+      {Object.entries(GROUPS).map(([g, title]) => {
+        const items = q.excluded.filter((t) => t.group === g);
+        return items.length > 0 && (
+          <details key={g} open={g === 'waiting' || g === 'blocked'}>
+            <summary>{title} ({items.length})</summary>
+            <ul className="list">
+              {items.map((t) => (
+                <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} note={t.reason} zone={focus.zone}>
+                  {t.blockReason && <button onClick={() => void app.act('unblock', {}, t.id)}>Unblock</button>}
+                </Row>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+      {editing && <TaskDialog id={editing} tasks={all} onClose={() => { setEditing(null); void load(); }} />}
+    </>
+  );
+}
+
+function Row({ t, picked, toggle, edit, note, badge, children, zone }: {
+  t: Task; picked: boolean; toggle: (id: number) => void; edit: (id: number) => void; note: string; badge?: React.ReactNode; children?: React.ReactNode; zone: string;
+}) {
+  return (
+    <li className="item">
+      <input type="checkbox" checked={picked} onChange={() => toggle(t.id)} aria-label={`Select ${t.title}`} />
+      <div className="grow">
+        <button className="title" onClick={() => edit(t.id)}>{t.title}</button>
+        <p className="muted small">{place(t.area, t.category)}{t.scenario && t.scenario !== t.title && ` · ${t.scenario}`}{t.estimate && ` · ${t.estimate} min`}{t.dueAt && ` · due ${formatWhen(t.dueAt, zone)}`}</p>
+        <p className="small">{badge} {note}</p>
+      </div>
+      <div className="row">{children}</div>
+    </li>
+  );
+}
+
+function FocusScope() {
+  const { state: { focus: f }, catalog, act } = useApp();
+  const value = f.selection ? 'selection' : f.scope.goalId ? `g${f.scope.goalId}` : f.scope.categoryId ? `c${f.scope.categoryId}` : f.scope.areaId ? `a${f.scope.areaId}` : '';
+  return (
+    <div className="scope-bar">
+      <label>Focus only on{' '}
+        <select value={value} onChange={(e) => {
+          const v = e.target.value;
+          const id = Number(v.slice(1));
+          void act('scope', { scope: v[0] === 'g' ? { goalId: id } : v[0] === 'c' ? { categoryId: id } : v[0] === 'a' ? { areaId: id } : {} });
+        }}>
+          <option value="">Everything</option>
+          {f.selection && <option value="selection" disabled>Your selection</option>}
+          <optgroup label="Areas">{catalog.areas.filter((a) => !a.archived).map((a) => <option key={a.id} value={`a${a.id}`}>{a.name}</option>)}</optgroup>
+          <optgroup label="Categories">{catalog.categories.filter((c) => !c.archived).map((c) => <option key={c.id} value={`c${c.id}`}>{c.path.replace('/', ' / ')}</option>)}</optgroup>
+          {catalog.goals.length > 0 && <optgroup label="Goals">{catalog.goals.map((g) => <option key={g.id} value={`g${g.id}`}>{g.title}</option>)}</optgroup>}
+        </select>
+      </label>
+      <label>for <select aria-label="Time limit" value={f.scope.maxMinutes ?? ''} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), maxMinutes: Number(e.target.value) || null })}>
+        <option value="">any length</option>{[10, 15, 30, 45, 60].map((n) => <option key={n} value={n}>up to {n} min</option>)}</select></label>
+      {f.scope.maxMinutes && <label className="check"><input type="checkbox" checked={f.scope.showUnestimated} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), showUnestimated: e.target.checked })} /> Show unestimated</label>}
+    </div>
+  );
+}
+const scopeIds = ({ areaId, categoryId, goalId }: { areaId?: number; categoryId?: number; goalId?: number }) => ({ areaId, categoryId, goalId });
+
+export function TaskDialog({ id, tasks = [], onClose }: { id: number; tasks?: { id: number; title: string }[]; onClose: () => void }) {
+  const app = useApp();
+  const zone = app.state.focus.zone;
+  const [d, setD] = useState<any>(null);
+  const [form, setForm] = useState<any>(null);
+  useEffect(() => {
+    void app.attempt(() => api('GET', `/tasks/${id}`)).then((r) => {
+      if (!r) return onClose();
+      setD(r);
+      setForm({ ...r.task, prerequisites: r.prerequisites.map((p: { id: number }) => p.id) });
+    });
+    // eslint-disable-next-line
+  }, [id]);
+  if (!d || !form) return null;
+  const t = d.task;
+  const set = (patch: object) => setForm({ ...form, ...patch });
+  const save = () => app.attempt(async () => {
+    await api('PATCH', `/tasks/${id}`, {
+      revision: t.revision, title: form.title, description: form.description, doneWhen: form.doneWhen, categoryId: form.categoryId, priority: form.priority as Priority | null,
+      estimate: form.estimate, notes: form.notes, artifact: form.artifact, prerequisites: form.prerequisites,
+      ...(form.availableAt !== t.availableAt ? { availableAt: form.availableAt } : {}), ...(form.dueAt !== t.dueAt ? { dueAt: form.dueAt } : {}),
+    });
+    if (form.followChange) await api('PATCH', `/tasks/${id}/follow-up`, { follow: form.followChange });
+    await app.refresh();
+    onClose();
+  });
+  return (
+    <Dialog title={t.status === 'open' ? 'Edit task' : t.title} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        {t.status === 'open' && <>
+          <Field label="Task"><input required value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+          <Field label="Done when"><input value={form.doneWhen} onChange={(e) => set({ doneWhen: e.target.value })} /></Field>
+          <div className="grid">
+            <Field label="Category"><CategorySelect value={form.categoryId} onChange={(categoryId) => set({ categoryId })} /></Field>
+            <Field label="Priority"><PrioritySelect value={form.priority} onChange={(priority) => set({ priority })} /></Field>
+            <Field label="Available from"><DateTime zone={zone} value={form.availableAt} onChange={(availableAt) => set({ availableAt })} /></Field>
+            <Field label="Deadline"><DateTime zone={zone} value={form.dueAt} onChange={(dueAt) => set({ dueAt })} /></Field>
+            <Field label="Minutes"><input type="number" min={1} max={1440} value={form.estimate ?? ''} onChange={(e) => set({ estimate: Number(e.target.value) || null })} /></Field>
+            <Field label="Needs first" hint={d.prerequisites.map((p: any) => `${p.title} (${p.status})`).join(', ')}>
+              <select value={form.prerequisites[0] ?? ''} onChange={(e) => set({ prerequisites: e.target.value ? [Number(e.target.value), ...form.prerequisites.slice(1)] : [] })}>
+                <option value="">Nothing</option>
+                {[...d.prerequisites, ...tasks.filter((x) => x.id !== id && !d.prerequisites.some((p: any) => p.id === x.id))].map((x: any) => <option key={x.id} value={x.id}>{x.title}</option>)}
+              </select>
+            </Field>
+          </div>
+          {t.kind === 'task' && <div className="field"><span>After completion</span><FollowSelect value={form.followChange ?? null} inherit="Use category default" onChange={(followChange) => set({ followChange })} /></div>}
+        </>}
+        <Field label="Notes"><textarea rows={3} value={form.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
+        {d.reviews.map((r: any) => (
+          <div key={r.id} className="small"><strong>{r.mode === 'series' ? `Revision ${r.passed}/${r.rounds}` : 'Follow-up'}</strong> {r.status}{r.nextDue && ` · next ${r.nextDue}`}
+            <ul>{r.history.map((h: any) => <li key={h.id}>{h.date}: round {h.round}, {h.outcome}</li>)}</ul></div>
+        ))}
+        <details><summary>History</summary><ul className="small">{d.events.map((e: any, i: number) => <li key={i}>{formatWhen(e.at, zone)} · {e.action.replace('_', ' ')}{e.reversed && ' (undone)'}</li>)}</ul></details>
+        <div className="row end">
+          {t.status === 'open' ? <button type="button" className="danger" onClick={() => { onClose(); void app.act('cancel', {}, id).then((r) => r && app.toast({ text: `Canceled “${t.title}”`, undo: () => void app.act('reopen', {}, id) })); }}>Cancel task</button>
+            : <button type="button" onClick={() => { onClose(); void app.act('reopen', {}, id); }}>Reopen</button>}
+          <button className="primary">Save</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

@@ -1,0 +1,33 @@
+# Architecture
+
+```
+browser (web/) ── HTTP on 127.0.0.1 ── server/app.ts ─┐
+terminal or agent ── fq.mjs ──────────────────────────┤
+                                                      ├─ core (server/*.ts) ── SQLite (data/)
+scheduler, every minute ── startScheduler ────────────┘         │
+                                                                ├─ Claude API (only when on)
+                                                                └─ publisher feeds (only when verified)
+```
+
+| Module | Job |
+|---|---|
+| `db.ts`, `context.ts` | Schema, transactions, settings, injectable clock, idempotent commands, event log |
+| `tasks.ts` | Tasks, categories, dependencies, duplicates |
+| `selection.ts` | Ranks every open task and gives a reason for each one, eligible or not |
+| `focus.ts` | The current card and every action on it |
+| `reviews.ts`, `routines.ts` | Revision series and follow-ups; recurring occurrences |
+| `parse.ts`, `capture.ts` | Free text to a task, routine, command or planning request |
+| `plans.ts`, `ai.ts` | Draft validation and acceptance; catalog and Claude as sources |
+| `interviews.ts`, `daily.ts`, `reading.ts` | Interview ordering, daily slots, article feeds |
+| `history.ts`, `backup.ts` | Daily record and export; backup and restore |
+
+## Decisions
+
+- **One current card.** The `focus` table has one row. Each change raises its `revision`. A client holding an old revision gets `409 stale_focus` and reloads.
+- **Retries are safe.** Every write carries a command ID. Its result is stored in the same transaction, so a repeat returns the stored result.
+- **History is events.** Undo marks events as reversed rather than deleting them, so past days stay explainable.
+- **Time.** Instants are UTC milliseconds. Dates are local to the configured zone. Each event keeps the local date it happened on.
+- **Launch, wake and midnight are one path.** `reconcile` is idempotent and brings routines, reviews and slots up to date.
+- **A gap is not work.** If the server misses its heartbeat for over five minutes while a timer runs, the time after the last heartbeat is excluded until the user counts it.
+- **Claude only drafts.** The response must match a JSON schema, then pass the same validation as an imported file. The tasks are created by `acceptPlan`, after the user accepts.
+- **Loopback only.** The server checks `Host` and `Origin`, and writes need a custom header. That blocks other websites. It does not protect against other programs on this computer.

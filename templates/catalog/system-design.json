@@ -1,0 +1,194 @@
+[
+  {
+    "key": "uber-ride-matching", "title": "Design Uber ride matching", "aliases": ["Uber", "ride matching", "Lyft", "ride hailing"], "tags": ["geospatial search", "concurrency", "consistency"],
+    "reason": "Combines stale location data with an exclusive assignment.",
+    "assumption": "100,000 online drivers each send one location update every five seconds.",
+    "short": [
+      { "title": "Draw how Uber finds a nearby driver and reserves one", "steps": ["Spend 5 minutes clarifying the service area, matching goal and latency target.", "Spend 10 minutes estimating traffic and defining driver availability and ride request APIs.", "Spend 15 minutes diagramming location indexing, candidate selection and the operation that reserves a driver."], "doneWhen": "You have a capacity estimate and a diagram marking the write that reserves a driver" },
+      { "title": "Trace two riders competing for one Uber driver", "steps": ["Spend 10 minutes tracing a competing claim, a stale location and a dispatch timeout.", "Spend 5 minutes defending one alternative and naming a metric that would trigger a redesign."], "doneWhen": "A trace shows exactly one successful assignment, plus a recovery plan, an alternative and a metric" }
+    ],
+    "deep": [
+      { "part": "Find nearby drivers", "title": "Estimate location writes for 100,000 drivers reporting every five seconds", "doneWhen": "Average and peak write estimates with assumptions" },
+      { "part": "Find nearby drivers", "title": "Draw a nearby-driver lookup that excludes stale positions", "doneWhen": "Lookup diagram with a freshness cutoff and one alternative" },
+      { "part": "Assign one driver", "title": "Trace two riders competing for one driver", "doneWhen": "State transitions identifying the winning write" },
+      { "part": "Assign one driver", "title": "Simulate a timeout after the winning write and retry the request", "doneWhen": "Recovery trace and a duplicate-assignment metric" }
+    ],
+    "review": "Two riders choose the same driver just as the dispatch service restarts. Explain how you prevent a second assignment without looking at your diagram."
+  },
+  {
+    "key": "twitter-home-timeline", "title": "Design the Twitter home timeline", "aliases": ["Twitter", "X timeline", "social feed", "news feed", "home timeline"], "tags": ["feed distribution", "caching", "scaling"],
+    "reason": "Forces a cost and freshness trade-off that depends on the data's shape.",
+    "assumption": "200 million daily users, 500 million posts a day, and a few accounts with over 50 million followers.",
+    "short": [
+      { "title": "Draw fan-out on write and fan-out on read for the Twitter timeline", "steps": ["Spend 5 minutes agreeing timeline length, freshness and latency targets.", "Spend 10 minutes estimating post writes, fan-out writes and timeline reads.", "Spend 15 minutes diagramming both fan-out paths and the timeline store."], "doneWhen": "One diagram shows both paths, each with an estimated cost" },
+      { "title": "Trace a celebrity post through your Twitter timeline design", "steps": ["Spend 10 minutes tracing a post to 50 million followers, then a lagging fan-out worker.", "Spend 5 minutes defending a hybrid rule and naming a freshness metric."], "doneWhen": "The trace states cost and delay, a hybrid threshold and a freshness metric" }
+    ],
+    "deep": [
+      { "part": "Build the timeline", "title": "Estimate fan-out writes for 500 million posts a day", "doneWhen": "Average and peak fan-out writes with assumptions" },
+      { "part": "Build the timeline", "title": "Draw the timeline store with fan-out on write", "doneWhen": "Diagram with entry size, retention and read path" },
+      { "part": "Handle celebrities", "title": "Trace a post to 50 million followers and choose a hybrid threshold", "doneWhen": "A follower threshold justified by cost and delay" },
+      { "part": "Handle celebrities", "title": "Simulate a failed fan-out worker and rebuild one timeline", "doneWhen": "Recovery trace and a freshness metric" }
+    ],
+    "review": "An account with 50 million followers posts during peak load. Explain what each follower sees in the first minute, and what it costs."
+  },
+  {
+    "key": "hotel-booking", "title": "Design hotel booking", "aliases": ["hotel booking", "hotel reservation", "hotel inventory", "Booking.com", "booking"], "tags": ["concurrency", "consistency", "booking"],
+    "reason": "The clearest small example of a race for scarce inventory.",
+    "assumption": "50,000 hotels, 100 reservations a second at peak, and an external payment provider that sometimes times out.",
+    "short": [
+      { "title": "Draw the hotel booking flow from search to confirmed room", "steps": ["Spend 5 minutes defining the inventory unit and overbooking policy.", "Spend 10 minutes estimating searches and reservations and defining the APIs.", "Spend 15 minutes diagramming the inventory update, hold and payment steps."], "doneWhen": "The diagram marks the conditional write that decides who gets the room" },
+      { "title": "Trace two attempts for the last hotel room", "steps": ["Spend 10 minutes tracing both attempts, then a payment timeout on the winner.", "Spend 5 minutes defending one alternative and naming a metric."], "doneWhen": "One winner, one rejection, a retry with no double booking, and a metric" }
+    ],
+    "deep": [
+      { "part": "Reserve a room", "title": "Estimate searches and reservations for 50,000 hotels", "doneWhen": "Average and peak rates with assumptions" },
+      { "part": "Reserve a room", "title": "Draw the conditional inventory update for two buyers competing for one room", "doneWhen": "Diagram identifying the winning write" },
+      { "part": "Survive payment failure", "title": "Trace a payment timeout after the room is held", "doneWhen": "State transitions for hold, charge, expiry and release" },
+      { "part": "Survive payment failure", "title": "Simulate a client retry and prove it cannot double book", "doneWhen": "Trace using an idempotency key, plus a metric" }
+    ],
+    "review": "Two people pay for the last room and one payment times out. Explain who gets the room and what the other person sees."
+  },
+  {
+    "key": "whatsapp-messaging", "title": "Design WhatsApp-style messaging", "aliases": ["WhatsApp", "messaging", "chat", "Messenger"], "tags": ["messaging", "ordering", "reliability"],
+    "reason": "Tests ordering and duplicates across unreliable clients.",
+    "assumption": "100 million connected devices, 40 messages per user a day, and up to four devices per user.",
+    "short": [
+      { "title": "Draw WhatsApp message delivery to an online and an offline device", "steps": ["Spend 5 minutes setting delivery, ordering and retention guarantees.", "Spend 10 minutes estimating connections and message writes.", "Spend 15 minutes diagramming connection routing, the message log and acknowledgements."], "doneWhen": "The diagram shows both paths and where a message becomes durable" },
+      { "title": "Trace two WhatsApp devices reconnecting with missed messages", "steps": ["Spend 10 minutes tracing sync cursors, a duplicate send and a lost acknowledgement.", "Spend 5 minutes defending per-chat ordering and naming a metric."], "doneWhen": "The trace shows correct order, no duplicates and a delivery-delay metric" }
+    ],
+    "deep": [
+      { "part": "Deliver messages", "title": "Estimate connections and message writes for 100 million devices", "doneWhen": "Connection-server count and peak writes with assumptions" },
+      { "part": "Deliver messages", "title": "Draw message routing to an online and an offline device", "doneWhen": "Diagram marking the durable write" },
+      { "part": "Keep devices in sync", "title": "Trace two devices reconnecting at different cursors", "doneWhen": "Per-chat order preserved on both devices" },
+      { "part": "Keep devices in sync", "title": "Simulate a lost acknowledgement and deduplicate the resend", "doneWhen": "Trace using a client message ID, plus a metric" }
+    ],
+    "review": "A phone and a laptop reconnect after an hour apart. Explain how each catches up in order without duplicates."
+  },
+  {
+    "key": "api-rate-limiter", "title": "Design a distributed API rate limiter", "aliases": ["rate limiter", "rate limiting", "throttling"], "tags": ["traffic control", "consistency", "scaling"],
+    "reason": "Makes the cost of global accuracy explicit.",
+    "assumption": "10,000 tenants across three regions, one million requests a second in total, and a 2 ms latency allowance.",
+    "short": [
+      { "title": "Draw a rate limiter that splits a tenant quota across three regions", "steps": ["Spend 5 minutes defining quota windows and acceptable overshoot.", "Spend 10 minutes estimating counter updates and memory.", "Spend 15 minutes diagramming local counters and quota allocation between regions."], "doneWhen": "The diagram shows a local decision path and a stated overshoot bound" },
+      { "title": "Trace the rate limiter through a regional partition", "steps": ["Spend 10 minutes tracing a partition, then a counter-store outage.", "Spend 5 minutes defending fail-open or fail-closed and naming a metric."], "doneWhen": "Worst-case overshoot is a number, with a failure policy and a metric" }
+    ],
+    "deep": [
+      { "part": "Count locally", "title": "Estimate counter updates and memory for 10,000 tenants", "doneWhen": "Update rate and memory with assumptions" },
+      { "part": "Count locally", "title": "Compare a token bucket with a sliding window for one tenant", "doneWhen": "A choice backed by a burst example" },
+      { "part": "Coordinate regions", "title": "Draw quota leasing between three regions", "doneWhen": "Diagram with lease size and refresh interval" },
+      { "part": "Coordinate regions", "title": "Simulate a partition and calculate worst-case overshoot", "doneWhen": "An overshoot bound, a failure policy and a metric" }
+    ],
+    "review": "One region loses contact with the others for five minutes. Explain how far a tenant can exceed its quota."
+  },
+  {
+    "key": "payment-ledger", "title": "Design a payment ledger", "aliases": ["ledger", "payments", "payment system"], "tags": ["financial consistency", "consistency", "reliability"],
+    "reason": "Correctness has to be provable, not just likely.",
+    "assumption": "2,000 transfers a second at peak, seven years of retention, and an external bank that settles daily.",
+    "short": [
+      { "title": "Draw a double-entry ledger for one transfer", "steps": ["Spend 5 minutes stating the invariants the ledger must keep.", "Spend 10 minutes estimating entries and storage and defining the transfer API.", "Spend 15 minutes diagramming accounts, entries and the transaction boundary."], "doneWhen": "The diagram shows balanced entries inside one transaction" },
+      { "title": "Trace a retried transfer through the ledger to reconciliation", "steps": ["Spend 10 minutes tracing a retry after a timeout, then a bank mismatch.", "Spend 5 minutes defending immutable entries and naming a metric."], "doneWhen": "The retry adds no entries, the mismatch has an owner, and a metric is named" }
+    ],
+    "deep": [
+      { "part": "Record a transfer", "title": "Estimate ledger entries and seven years of storage", "doneWhen": "Peak entry rate and storage with assumptions" },
+      { "part": "Record a transfer", "title": "Draw balanced entries for a transfer with a fee", "doneWhen": "Entries sum to zero inside one transaction" },
+      { "part": "Recover and reconcile", "title": "Trace a retried transfer after a client timeout", "doneWhen": "Trace showing the idempotency check and a single posting" },
+      { "part": "Recover and reconcile", "title": "Reconcile one day against a bank file with a missing row", "doneWhen": "A correction by new entries, plus an unreconciled-amount metric" }
+    ],
+    "review": "A transfer times out and the client retries twice. Explain why the books still balance."
+  },
+  {
+    "key": "video-streaming", "title": "Design a video streaming service", "aliases": ["YouTube", "Netflix", "video streaming", "streaming service"], "tags": ["media delivery", "caching", "reliability"],
+    "reason": "Covers a long asynchronous pipeline and a read-heavy edge.",
+    "assumption": "500 hours uploaded a minute, five million concurrent viewers, and 5 Mbit/s average playback.",
+    "short": [
+      { "title": "Draw a video's path from upload to playback", "steps": ["Spend 5 minutes setting start-up time and availability targets.", "Spend 10 minutes estimating storage and peak egress.", "Spend 15 minutes diagramming upload, encoding, storage and the edge cache."], "doneWhen": "The diagram covers upload to playback with a peak egress figure" },
+      { "title": "Trace a failed encoding job and a regional cache outage", "steps": ["Spend 10 minutes tracing a worker crash mid-encode, then losing one cache region.", "Spend 5 minutes defending pre-encoding or on-demand encoding and naming a metric."], "doneWhen": "Both failures recover without a re-upload, with an alternative and a metric" }
+    ],
+    "deep": [
+      { "part": "Prepare a video", "title": "Estimate storage and encoding load for 500 hours a minute", "doneWhen": "Daily storage and encoder count with assumptions" },
+      { "part": "Prepare a video", "title": "Draw a chunked encoding pipeline that resumes after a crash", "doneWhen": "Diagram marking the checkpoint" },
+      { "part": "Serve viewers", "title": "Estimate egress and cache hit rate for five million viewers", "doneWhen": "Origin and edge bandwidth with assumptions" },
+      { "part": "Serve viewers", "title": "Simulate losing one cache region at peak", "doneWhen": "Failover trace with origin protection and a rebuffering metric" }
+    ],
+    "review": "A cache region fails during a live premiere. Explain what viewers notice and what protects the origin."
+  },
+  {
+    "key": "notification-platform", "title": "Design a notification platform", "aliases": ["notifications", "push notifications", "notification service"], "tags": ["event processing", "reliability", "messaging"],
+    "reason": "Retries and user trust pull in opposite directions.",
+    "assumption": "50 million notifications a day over push, email and SMS, with a provider limit of 1,000 SMS a second.",
+    "short": [
+      { "title": "Draw a notification's path from event to provider", "steps": ["Spend 5 minutes defining urgency classes and user preferences.", "Spend 10 minutes estimating peak sends per channel.", "Spend 15 minutes diagramming intake, preference checks, queues and providers."], "doneWhen": "The diagram shows where preferences and provider limits apply" },
+      { "title": "Trace notification retries during a provider outage", "steps": ["Spend 10 minutes tracing a 20-minute SMS outage and the backlog after it.", "Spend 5 minutes defending an expiry rule and naming a metric."], "doneWhen": "Nobody gets a duplicate or stale message, and a metric is named" }
+    ],
+    "deep": [
+      { "part": "Send once", "title": "Estimate peak sends per channel against provider limits", "doneWhen": "Peak rates and the tightest limit" },
+      { "part": "Send once", "title": "Draw preference checks and per-channel queues", "doneWhen": "Diagram marking the last preference check before sending" },
+      { "part": "Fail politely", "title": "Trace a 20-minute SMS outage and its backlog", "doneWhen": "Drain plan with priorities and expiry" },
+      { "part": "Fail politely", "title": "Design a limit that stops one bug flooding a user", "doneWhen": "A per-user cap, a dedupe key and a metric" }
+    ],
+    "review": "The SMS provider returns after 20 minutes down. Explain which messages you send, drop or delay."
+  },
+  {
+    "key": "authorization-service", "title": "Design a multi-tenant authorization service", "aliases": ["authorization service", "permissions service", "access control", "Zanzibar"], "tags": ["access control", "caching", "consistency"],
+    "reason": "Trades availability against how quickly access can be revoked.",
+    "assumption": "2,000 tenants, 200,000 checks a second, and a 10 ms budget per check.",
+    "short": [
+      { "title": "Draw one permission check from request to cached decision", "steps": ["Spend 5 minutes setting latency and revocation targets.", "Spend 10 minutes estimating checks, policy size and cache memory.", "Spend 15 minutes diagramming policy storage, evaluation and caching."], "doneWhen": "The diagram states each cache lifetime and the maximum revocation delay" },
+      { "title": "Trace a revoked permission during an authorization outage", "steps": ["Spend 10 minutes tracing a revocation while the policy store is down.", "Spend 5 minutes defending fail-open or fail-closed per action and naming a metric."], "doneWhen": "Worst-case stale access is a number, with a policy and a metric" }
+    ],
+    "deep": [
+      { "part": "Decide quickly", "title": "Estimate cache memory for 200,000 checks a second", "doneWhen": "Memory and hit rate with assumptions" },
+      { "part": "Decide quickly", "title": "Compare role-based and relationship-based policies for one tenant", "doneWhen": "A choice backed by one shared-document example" },
+      { "part": "Revoke safely", "title": "Trace one revocation through every cache", "doneWhen": "Maximum revocation delay as a number" },
+      { "part": "Revoke safely", "title": "Simulate a policy-store outage for a sensitive action", "doneWhen": "A fail-open or fail-closed rule and a stale-decision metric" }
+    ],
+    "review": "An admin removes someone's access while the policy store is down. Explain how long they keep it, and why."
+  },
+  {
+    "key": "logging-search", "title": "Design a logging and search platform", "aliases": ["logging platform", "log search", "observability platform", "Splunk"], "tags": ["observability", "scaling", "databases"],
+    "reason": "Cost control matters as much as function.",
+    "assumption": "20 TB of logs a day from 3,000 services, with 30 days searchable.",
+    "short": [
+      { "title": "Draw log ingestion from 3,000 services to a searchable index", "steps": ["Spend 5 minutes setting search freshness and retention targets.", "Spend 10 minutes estimating ingest rate and storage.", "Spend 15 minutes diagramming buffering, indexing and storage tiers."], "doneWhen": "The diagram includes a buffer and a 30-day storage estimate" },
+      { "title": "Trace an ingestion spike and an exploding log schema", "steps": ["Spend 10 minutes tracing a tenfold spike, then a service adding 5,000 fields.", "Spend 5 minutes defending sampling or quotas and naming a metric."], "doneWhen": "Other services stay searchable, with an alternative and a metric" }
+    ],
+    "deep": [
+      { "part": "Ingest logs", "title": "Estimate 30 days of storage for 20 TB a day", "doneWhen": "Hot and cold storage cost with assumptions" },
+      { "part": "Ingest logs", "title": "Draw a buffer that absorbs a tenfold spike", "doneWhen": "Diagram with buffer size and drain time" },
+      { "part": "Control growth", "title": "Design a field limit that contains one noisy service", "doneWhen": "A mapping rule and what happens to rejected fields" },
+      { "part": "Control growth", "title": "Trace a search across hot and cold storage", "doneWhen": "Latency per tier and an ingest-lag metric" }
+    ],
+    "review": "One service starts logging 5,000 new fields. Explain what protects everyone else's searches."
+  },
+  {
+    "key": "job-scheduler", "title": "Design a distributed job scheduler", "aliases": ["job scheduler", "cron", "task scheduler"], "tags": ["coordination", "reliability", "consistency"],
+    "reason": "Shows why exactly-once needs help from the job itself.",
+    "assumption": "One million scheduled jobs, 5,000 due in the busiest second, and workers that can die at any time.",
+    "short": [
+      { "title": "Draw how the scheduler hands one due job to one worker", "steps": ["Spend 5 minutes defining timing accuracy and delivery guarantees.", "Spend 10 minutes estimating due jobs and worker count.", "Spend 15 minutes diagramming due-time lookup, leases and execution."], "doneWhen": "The diagram marks the write that grants a lease" },
+      { "title": "Trace a worker crash after a job's external side effect", "steps": ["Spend 10 minutes tracing the crash, lease expiry and the second run.", "Spend 5 minutes defending at-least-once delivery and naming a metric."], "doneWhen": "The second run repeats no external effect, and a metric is named" }
+    ],
+    "deep": [
+      { "part": "Run jobs on time", "title": "Estimate workers for 5,000 jobs due in one second", "doneWhen": "Worker count and acceptable delay with assumptions" },
+      { "part": "Run jobs on time", "title": "Draw due-time partitioning for one million jobs", "doneWhen": "Diagram showing how a partition moves between schedulers" },
+      { "part": "Survive crashes", "title": "Trace lease expiry while a slow worker is still running", "doneWhen": "Trace with a fencing token rejecting the old worker" },
+      { "part": "Survive crashes", "title": "Simulate a crash after an external call and rerun safely", "doneWhen": "An idempotency key and a duplicate-effect metric" }
+    ],
+    "review": "A worker sends an email and dies before reporting success. Explain what the next worker does."
+  },
+  {
+    "key": "search-autocomplete", "title": "Design search autocomplete", "aliases": ["autocomplete", "typeahead", "search suggestions"], "tags": ["search indexing", "caching", "scaling"],
+    "reason": "A tight latency target shapes every choice.",
+    "assumption": "Five billion searches a day, about six keystrokes each, and a 100 ms response target.",
+    "short": [
+      { "title": "Draw autocomplete from a keystroke to ranked suggestions", "steps": ["Spend 5 minutes setting latency, freshness and language scope.", "Spend 10 minutes estimating keystroke traffic and index size.", "Spend 15 minutes diagramming the prefix index, cache and ranking."], "doneWhen": "The diagram has a latency budget that adds up to 100 ms" },
+      { "title": "Trace a breaking-news term into autocomplete suggestions", "steps": ["Spend 10 minutes tracing a sudden term from search log to suggestion, then a bad index build.", "Spend 5 minutes defending a trie or a precomputed prefix table and naming a metric."], "doneWhen": "Update delay is a number, a bad build rolls back, and a metric is named" }
+    ],
+    "deep": [
+      { "part": "Answer quickly", "title": "Estimate keystroke traffic for five billion searches a day", "doneWhen": "Average and peak requests with assumptions" },
+      { "part": "Answer quickly", "title": "Compare a trie with a precomputed prefix table", "doneWhen": "Memory and latency for both, and a choice" },
+      { "part": "Stay fresh", "title": "Draw the path from a search log to an updated suggestion", "doneWhen": "Diagram with end-to-end update delay" },
+      { "part": "Stay fresh", "title": "Simulate shipping a corrupt index and roll it back", "doneWhen": "Rollback trace and a suggestion-quality metric" }
+    ],
+    "review": "A new term becomes popular within minutes. Explain how it reaches suggestions without missing the latency target."
+  }
+]
