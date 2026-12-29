@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backup: { daily: true, keep: 7 },
   daily: [
     { id: 'rds', label: 'RDS', minutes: 15, enabled: true, kind: 'custom', definition: null, categoryId: null },
+    { id: 'dsa', label: 'DSA problem', minutes: 45, enabled: true, kind: 'custom', definition: 'replace this with today’s problem', categoryId: null },
     { id: 'design', label: 'System design', minutes: 30, enabled: true, kind: 'design', definition: null, categoryId: null, catalogApproved: false },
     { id: 'topics', label: 'Topic study', minutes: 30, enabled: true, kind: 'topic', definition: null, categoryId: null },
     { id: 'reading', label: 'Engineering reading', minutes: 15, enabled: true, kind: 'reading', definition: null, categoryId: null },
