@@ -20,8 +20,13 @@ export const Context = createContext<AppContext>(null as never);
 export const useApp = () => useContext(Context);
 
 export const PRIORITY_LABEL: Record<Priority, string> = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
-/** Text and shape carry the meaning; color only repeats it. */
-export const PriorityBadge = ({ value }: { value: Priority }) => <span className={`badge p-${value}`}>{PRIORITY_LABEL[value]}</span>;
+const HUES = ['rose', 'olive', 'teal', 'blue', 'amber', 'purple'];
+const hue = (area: string) => {
+  const known = ([[/^inbox/i, 'grey'], [/^(prof|work|job)/i, 'blue'], [/^(pers|health|home)/i, 'amber'], [/interview/i, 'purple'], [/read|learn/i, 'teal']] as const).find(([re]) => re.test(area));
+  return known ? known[1] : HUES[[...area].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 997, 0) % HUES.length]!;
+};
+/** A color per area. The area is always written beside it, so the color only repeats it. */
+export const Dot = ({ area }: { area: string }) => <span aria-hidden="true" className={`dot d-${hue(area)}`} />;
 
 export function formatWhen(ms: number, zone: string, now = Date.now()): string {
   const day = localDate(ms, zone);
@@ -29,7 +34,7 @@ export function formatWhen(ms: number, zone: string, now = Date.now()): string {
   if (day === localDate(now, zone)) return time;
   return new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
 }
-export const place = (area: string, category: string) => (area === category ? area : `${area} / ${category}`);
+export const place = (area: string, category: string) => (area === category ? area : `${area}, ${category}`);
 export const formatDate = (d: string) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${d}T00:00:00Z`));
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -56,33 +61,33 @@ export function CategorySelect({ value, onChange, empty }: { value: number | nul
   );
 }
 
-export function PrioritySelect({ value, onChange }: { value: Priority | null; onChange: (p: Priority | null) => void }) {
+export function PrioritySelect({ value, onChange, inherit = 'Inherit', label }: { value: Priority | null; onChange: (p: Priority | null) => void; inherit?: string; label?: string }) {
   return (
-    <select value={value ?? ''} onChange={(e) => onChange((e.target.value || null) as Priority | null)}>
-      <option value="">Inherit</option>
+    <select aria-label={label} value={value ?? ''} onChange={(e) => onChange((e.target.value || null) as Priority | null)}>
+      <option value="">{inherit}</option>
       {(Object.keys(PRIORITY_LABEL) as Priority[]).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
     </select>
   );
 }
 
-export function FollowSelect({ value, onChange, inherit }: { value: Follow | null; onChange: (f: Follow | null) => void; inherit?: string }) {
+export function FollowSelect({ value, onChange, inherit, chips }: { value: Follow | null; onChange: (f: Follow | null) => void; inherit?: string; chips?: boolean }) {
   const [gaps, setGaps] = useState(value?.mode === 'series' ? value.gaps.join(', ') : '1, 3, 7, 14');
   const commit = (s: string) => {
     const list = s.split(/[\s,]+/).filter(Boolean).map(Number);
     if (list.length && list.every((n) => Number.isInteger(n) && n > 0)) onChange({ mode: 'series', gaps: list });
   };
+  const pick = (m: string) => {
+    onChange(m === 'series' ? { mode: 'series', gaps: [1, 3, 7, 14] } : m === 'one' ? { mode: 'one', days: 1 } : m === 'none' ? { mode: 'none' } : null);
+    if (m === 'series') setGaps('1, 3, 7, 14');
+  };
   return (
     <span className="inline">
-      <select aria-label="After completion" value={value?.mode ?? ''} onChange={(e) => {
-        const m = e.target.value;
-        onChange(m === 'series' ? { mode: 'series', gaps: [1, 3, 7, 14] } : m === 'one' ? { mode: 'one', days: 1 } : m === 'none' ? { mode: 'none' } : null);
-        if (m === 'series') setGaps('1, 3, 7, 14');
-      }}>
+      {chips ? ([['series', 'Revision series'], ['one', 'One follow-up'], ['none', 'Nothing']] as const).map(([m, text]) => <button key={m} type="button" className="chip" aria-pressed={value?.mode === m} onClick={() => value?.mode !== m && pick(m)}>{text}</button>) : <select aria-label="After completion" value={value?.mode ?? ''} onChange={(e) => pick(e.target.value)}>
         {inherit !== undefined && <option value="">{inherit}</option>}
         <option value="series">Revision series</option>
         <option value="one">One follow-up</option>
         <option value="none">Nothing</option>
-      </select>
+      </select>}
       {value?.mode === 'one' && <>in <input aria-label="Days until follow-up" className="tiny" type="number" min={1} max={730} value={value.days} onChange={(e) => { const n = Number(e.target.value); if (n > 0) onChange({ mode: 'one', days: n }); }} /> day{value.days === 1 ? '' : 's'}</>}
       {value?.mode === 'series' && <>after <input aria-label="Gaps in days" className="short" value={gaps} onChange={(e) => setGaps(e.target.value)} onBlur={() => commit(gaps)} /> days</>}
     </span>

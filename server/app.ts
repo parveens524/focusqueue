@@ -5,7 +5,7 @@ import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
 import { claudePlanner, planPayload, planWithClaude, suggestRecall, type Planner } from './ai.ts';
 import { dailyBackup, listBackups, manualBackup, restoreByName } from './backup.ts';
-import { applyCommand, capture } from './capture.ts';
+import { applyCommand, capture, preview } from './capture.ts';
 import { AppError, Ctx, PRIORITIES, type Settings } from './context.ts';
 import { crunchPlan, defineTarget, reconcileDaily, viewDaily } from './daily.ts';
 import { act, focusSelection, heartbeat, reconcile, undoAdd, viewFocus, viewQueue } from './focus.ts';
@@ -160,6 +160,7 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
 
   // Capture and tasks --------------------------------------------------------
   app.post('/api/captures', (req) => ({ ...capture(ctx, parse(Body.capture, req.body)), ...state() }));
+  app.post('/api/captures/preview', (req) => preview(ctx, parse(z.object({ text: str(8000).min(1) }), req.body).text));
   app.post('/api/commands', (req) => {
     const undo = applyCommand(ctx, parse(Body.command, req.body));
     return { undo, ...state() };

@@ -8,7 +8,7 @@ import { rank, readFocus, STALE_AFTER, type Focus, type Ranking, type Scope } fr
 import { recordAttempt, removeTask, resolveFollow, reverseAttempt, scheduleAfterCompletion, suspendChain, moveFollowUp, type Outcome, type Scheduled } from './reviews.ts';
 import { reconcileRoutines } from './routines.ts';
 import { addDependency, categories, getTask, viewTask } from './tasks.ts';
-import { addDays, HOUR, MINUTE, toInstant } from './time.ts';
+import { addDays, endOfDay, HOUR, MINUTE, toInstant } from './time.ts';
 
 export type Action = 'start' | 'pause' | 'done' | 'later' | 'skip' | 'blocked' | 'cancel' | 'choose' | 'pin' | 'unpin'
   | 'end_day' | 'resume' | 'scope' | 'clear_selection' | 'reopen' | 'unblock' | 'resolve_gap' | 'dismiss_notice';
@@ -465,6 +465,8 @@ export function viewFocus(ctx: Ctx) {
     counts: {
       eligible: eligible.length, waiting: group('waiting').length, blocked: group('blocked').length,
       filtered: group('filtered').length + group('unestimated').length, paused: group('paused').length,
+      reviewsDue: ctx.db.get<{ n: number }>(`SELECT count(*) n FROM task t JOIN followup_plan p ON p.id = t.plan_id
+        WHERE t.status = 'open' AND p.status = 'active' AND t.due_at <= ?`, endOfDay(ctx.today(), settings.zone))!.n,
     },
     nextRelease: release ? { at: release.until!, title: release.task.title } : null,
     hiddenDeadlines: hidden, skipped: group('skipped')[0]?.task.title ?? null,

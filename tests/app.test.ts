@@ -131,3 +131,30 @@ test('archiving a category with open tasks needs a decision', async () => {
   await api('PATCH', `/api/areas/${w.ctx.db.get("SELECT id FROM area WHERE name = 'Personal'")!.id}`, { paused: true });
   assert.equal((await api('GET', '/api/queue')).body.excluded[0].group, 'paused');
 });
+
+test('the capture preview describes text without storing it', async () => {
+  const w = world();
+  const app = buildApp(w.ctx);
+  const read = async (text: string) => (await app.inject({ method: 'POST', url: '/api/captures/preview', payload: { text }, headers: { host: '127.0.0.1:4310', 'x-focusqueue': '1' } })).json();
+  const before = w.count('event');
+  const task = await read('Finish the design doc by noon tomorrow, urgent');
+  assert.equal(task.kind, 'task');
+  assert.match(task.text, /^Reads as: Inbox.*Due Wed.*Urgent priority$/);
+  assert.equal((await read('Kafka, Redis, consistent hashing')).kind, 'planning');
+  assert.equal((await read('I have 90 minutes today. Prepare me for a backend interview')).kind, 'planning');
+  assert.equal((await read('Show everything')).kind, 'command');
+  assert.equal((await read('Focus on nothing I have, start with gym')).kind === 'planning', false);
+  assert.deepEqual([w.count('capture'), w.count('task'), w.count('event')], [0, 0, before]);
+});
+
+test('the review count covers due and overdue reviews only', () => {
+  const w = world();
+  w.add('Implement heap insertion', 'DSA');
+  w.current();
+  w.do('done');
+  assert.equal(viewFocus(w.ctx).counts.reviewsDue, 0);
+  w.at('2026-12-30', '09:00');
+  assert.equal(viewFocus(w.ctx).counts.reviewsDue, 1);
+  w.at('2026-12-31', '09:00');
+  assert.equal(viewFocus(w.ctx).counts.reviewsDue, 1);
+});

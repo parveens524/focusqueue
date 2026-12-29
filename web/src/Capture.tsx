@@ -8,11 +8,14 @@ export const planNow = new Set<number>();
 
 type Pending = Exclude<CaptureResult, { kind: 'task' }>;
 
-export function Capture() {
+const EXAMPLES = ['Finish the design doc by noon tomorrow, urgent', 'Kafka, Redis, consistent hashing'];
+
+export function Capture({ examples }: { examples: boolean }) {
   const app = useApp();
   const [text, setText] = useState('');
   const [pending, setPending] = useState<{ result: Pending; text: string; requestId: string } | null>(null);
   const [sending, setSending] = useState(false);
+  const [reads, setReads] = useState<{ kind: string; text: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // The same text keeps its request ID until it is stored, so a resend cannot duplicate it.
   const request = useRef(newId());
@@ -25,6 +28,13 @@ export function Capture() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useEffect(() => {
+    if (!text.trim()) return setReads(null);
+    let stale = false;
+    const t = setTimeout(() => { api('POST', '/captures/preview', { text }).then((r) => { if (!stale) setReads(r); }).catch(() => {}); }, 200);
+    return () => { stale = true; clearTimeout(t); };
+  }, [text]);
 
   const send = async (body: { text: string; requestId: string; [k: string]: unknown }) => {
     setSending(true);
@@ -51,10 +61,12 @@ export function Capture() {
   return (
     <>
       <form className="capture" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !sending) void send({ text, requestId: request.current }); }}>
-        <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)} aria-label="Add a task, a topic, a list of topics or a goal. Shift and Enter starts a new line." placeholder="Add a task, a topic or a goal…" maxLength={8000}
+        <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)} aria-label="Add a task, a topic, a list of topics or a goal. Shift and Enter starts a new line." placeholder="Add a task, topic or goal" maxLength={8000}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} />
-        <kbd aria-hidden="true">/</kbd>
+        <button className="primary" disabled={sending}>{reads?.kind === 'planning' ? 'Plan it' : 'Add'}</button>
       </form>
+      {reads && <p className="reads">{reads.text}</p>}
+      {examples && !text && <p className="tries"><span>Try</span>{EXAMPLES.map((e) => <button key={e} className="link" onClick={() => { setText(e); input.current?.focus(); }}>{e}</button>)}</p>}
       {pending && <Resolve key={pending.requestId} {...pending} zone={zone} onClose={() => setPending(null)} send={send} />}
     </>
   );

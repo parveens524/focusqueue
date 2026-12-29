@@ -28,7 +28,7 @@ export function Setup() {
       <h1>Set up FocusQueue</h1>
       <p className="lead">Pick the parts of your life you want tasks for. You can change all of this later.</p>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <ul className="list">{areas.map((a, n) => (
+        <ul className="list sheet">{areas.map((a, n) => (
           <li key={n} className="item">
             <input type="checkbox" checked={a.on} onChange={(e) => change(n, { on: e.target.checked })} aria-label={`Use ${a.name}`} />
             <div className="grow stack tight">
@@ -40,7 +40,7 @@ export function Setup() {
         <button type="button" className="link" onClick={() => setAreas([...areas, { name: '', on: true, text: '' }])}>Add another area</button>
         <Field label="Time zone"><ZoneInput value={zone} onChange={setZone} /></Field>
         <Field label="First task (optional)"><input value={first} onChange={(e) => setFirst(e.target.value)} placeholder="Something you can finish in half an hour" /></Field>
-        <div className="row"><button className="primary">Start</button></div>
+        <div className="row"><button className="primary big">Start</button></div>
       </form>
     </main>
   );

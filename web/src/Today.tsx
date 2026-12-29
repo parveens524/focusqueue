@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type DailyView, type DayView, type HistoryItem } from './api.ts';
 import { TaskDialog } from './Queue.tsx';
-import { CategorySelect, Empty, formatDate, formatWhen, useApp } from './ui.tsx';
-import { addDays, humanDuration, MINUTE } from '../../server/time.ts';
+import { CategorySelect, Dot, Empty, formatDate, formatWhen, useApp } from './ui.tsx';
+import { addDays, humanDuration, localDate, MINUTE } from '../../server/time.ts';
 
 const SLOT: Record<string, string> = { planned: 'Planned', done: 'Done', deferred: 'Deferred', empty: 'Open', needs_definition: 'Needs a definition', missed: 'Missed' };
 const OUTCOME: Record<string, string> = { recalled: 'Recalled', helped: 'Needed help', failed: 'Could not recall' };
@@ -27,44 +27,31 @@ export function Today() {
   useEffect(() => { void load(); }, [load, app.state.focus.revision]);
   if (!day) return <Empty>Loading…</Empty>;
 
+  const yesterday = addDays(localDate(app.state.focus.now, app.state.focus.zone), -1);
   const go = (n: number) => setDate(addDays(day.date, n));
   const r = day.reviewSummary;
   const t = day.totals;
   const undo = async (i: HistoryItem) => { if (i.taskId && await app.act('reopen', {}, i.taskId)) void load(); };
-  const table = (title: string, items: HistoryItem[], credit: boolean) => items.length > 0 && (
-    <section>
-      <h2>{title}</h2>
-      <div className="scroll"><table>
-        <thead><tr><th>Time</th><th>Task</th><th>Category</th>{credit ? <th className="num">Tracked</th> : <th>Reason</th>}<th><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>{items.map((i, n) => (
-          <tr key={n}>
-            <td>{i.time}</td>
-            <td>{i.taskId ? <button className="title" onClick={() => setOpen(i.taskId)}>{i.title}</button> : i.title}{i.outcome && <span className="muted"> · {OUTCOME[i.outcome]}</span>}{credit && i.notes && <p className="muted small pre">{i.notes}</p>}</td>
-            <td>{i.category.replace('/', ' / ')}</td>
-            {credit ? <td className="num">{i.minutes === null ? <span className="muted">Untracked</span> : `${i.minutes} min`}</td> : <td>{i.reason ?? ''}</td>}
-            <td>{credit && i.taskId && i.status === 'done' && <button className="link" aria-label={`Undo ${i.title}`} onClick={() => void undo(i)}>Undo</button>}</td>
-          </tr>
-        ))}</tbody>
-      </table></div>
-    </section>
+  const log = [...day.completed.map((i) => ({ ...i, type: '' })), ...day.followups.map((i) => ({ ...i, type: 'follow-up' })), ...day.reviews.map((i) => ({ ...i, type: 'review' }))].sort((a, b) => a.at - b.at);
+  const time = Map.groupBy(day.sessions.filter((s) => s.minutes > 0), (s) => s.category);
+  const bars = [...time].map(([name, s]) => ({ name, minutes: s.reduce((n, x) => n + x.minutes, 0) })).sort((a, b) => b.minutes - a.minutes);
+  const short = (path: string) => path.split('/').at(-1);
+  const aside = (title: string, items: HistoryItem[]) => items.length > 0 && (
+    <section><h2>{title}</h2>{items.map((i, n) => <div key={n}>{i.taskId ? <button className="title" onClick={() => setOpen(i.taskId)}>{i.title}</button> : i.title}<p className="muted">{[i.time, i.reason].filter(Boolean).join(', ')}</p></div>)}</section>
   );
-  const nothing = ![day.completed, day.followups, day.reviews, day.deferred, day.missed, day.canceled, day.blocked].some((x) => x.length);
   const exportLink = (format: string) => `/api/history/export?from=${from || day.date}&to=${day.date}&format=${format}${query ? `&${query}` : ''}`;
 
   return (
     <>
       <div className="head">
-        <h1>{day.isToday ? 'Today' : formatDate(day.date)}</h1>
-        <div className="inline"><button aria-label="Previous day" onClick={() => go(-1)}>←</button><input type="date" aria-label="Date" value={day.date} onChange={(e) => e.target.value && setDate(e.target.value)} /><button aria-label="Next day" onClick={() => go(1)}>→</button>{!day.isToday && <button onClick={() => setDate('')}>Today</button>}</div>
+        <h1>{t.completed + t.followups + t.attempts} finished, {t.trackedMinutes} minutes tracked</h1>
+        <div className="inline">
+          <button className="chip" aria-pressed={day.date === yesterday} onClick={() => setDate(yesterday)}>Yesterday</button><button className="chip" aria-pressed={day.isToday} onClick={() => setDate('')}>Today</button>
+          <button aria-label="Previous day" onClick={() => go(-1)}>←</button><input type="date" aria-label="Date" value={day.date} onChange={(e) => e.target.value && setDate(e.target.value)} /><button aria-label="Next day" onClick={() => go(1)}>→</button>
+        </div>
       </div>
-      <p className="lead"><strong>{t.completed} completed</strong> · {t.trackedMinutes} minutes tracked · {day.deferred.length} deferred</p>
-      {(r.due > 0 || r.overdue > 0) && <p>{r.due} review{r.due === 1 ? '' : 's'} due, {r.attempted} attempted, {r.recalled} recalled independently, {r.untouched} untouched{r.overdue > 0 && `. ${r.overdue} carried over from earlier`}. <a href="#/reviews">Open reviews</a></p>}
-      <div className="filters">
-        <select aria-label="Area" value={areaId} onChange={(e) => setArea(e.target.value)}><option value="">Any area</option>{app.catalog.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-        <CategorySelect value={categoryId} empty="Any category" onChange={setCategory} />
-        <select aria-label="Goal" value={goalId} onChange={(e) => setGoal(e.target.value)}><option value="">Any goal</option>{app.catalog.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
-      </div>
-
+      {!day.isToday && <p className="quote">{formatDate(day.date)}</p>}
+      {(r.due > 0 || r.overdue > 0) && <p className="quote">{r.due} review{r.due === 1 ? '' : 's'} due, {r.attempted} attempted, {r.recalled} recalled independently, {r.untouched} untouched{r.overdue > 0 && `. ${r.overdue} carried over from earlier`}. <a href="#/reviews">Open reviews</a></p>}
       {day.isToday && daily && daily.crunch && (
         <section className="panel">
           <h2>{daily.crunch.label}: {humanDuration(daily.crunch.minutes * MINUTE)} left to prepare</h2>
@@ -73,26 +60,40 @@ export function Today() {
           {daily.crunch.atRisk.length > 0 && <p className="warn-text">Deadlines at risk: {daily.crunch.atRisk.map((x) => `${x.title} (${formatWhen(x.dueAt, day.zone)})`).join(', ')}</p>}
         </section>
       )}
-      {day.isToday && daily && daily.slots.length > 0 && (
-        <section><h2>Daily targets</h2>
-          <ul className="list">{daily.slots.map((s) => (
-            <li key={s.id} className="item"><div className="grow"><strong>{s.label}</strong> <span className="muted">{s.minutes} min</span><p className="small">{s.title ?? s.reason}{s.title && s.reason && ` · ${s.reason}`}</p></div>
-              <span className={`badge s-${s.status}`}>{SLOT[s.status]}</span>{(s.status === 'needs_definition' || (s.status === 'empty' && s.kind !== 'reading' && s.kind !== 'topic')) && <a href="#/settings/daily">Set up</a>}</li>
-          ))}</ul>
-        </section>
-      )}
-      {!day.isToday && day.slots.length > 0 && <p className="small muted">Daily targets: {day.slots.map((s) => `${s.target} ${SLOT[s.status]?.toLowerCase()}`).join(', ')}</p>}
-      {nothing && <Empty>Nothing recorded {day.isToday ? 'yet today' : 'on this day'}.</Empty>}
-      {table('Finished', day.completed, true)}
-      {table('Follow-ups', day.followups, true)}
-      {table('Reviews', day.reviews, true)}
-      {table('Deferred', day.deferred, false)}
-      {table('Missed', day.missed, false)}
-      {table('Blocked', day.blocked, false)}
-      {table('Canceled', day.canceled, false)}
-      <details><summary>Export</summary>
-        <div className="row"><label className="field"><span>From</span><input type="date" value={from || day.date} max={day.date} onChange={(e) => setFrom(e.target.value)} /></label><a className="button" href={exportLink('md')}>Markdown</a><a className="button" href={exportLink('csv')}>CSV</a></div>
-      </details>
+      <div className="cols">
+        <div className="sheet">
+          {log.length === 0 ? <Empty>Nothing finished {day.isToday ? 'yet today' : 'on this day'}.</Empty> : <ol className="list">{log.map((i, n) => (
+            <li key={n} className="item log"><time>{i.time}</time>
+              <div className="grow">{i.taskId ? <button className="title" onClick={() => setOpen(i.taskId)}>{i.title}</button> : <strong>{i.title}</strong>}
+                <p className="muted">{[short(i.category), i.type, i.outcome && OUTCOME[i.outcome]].filter(Boolean).join(', ')}</p>{i.notes && <p className="small pre">{i.notes}</p>}</div>
+              <span className="num">{i.minutes === null ? 'Untracked' : `${i.minutes} min`}</span>
+              {i.taskId && i.status === 'done' && <button className="link" aria-label={`Undo ${i.title}`} onClick={() => void undo(i)}>Undo</button>}</li>
+          ))}</ol>}
+        </div>
+        <div className="side">
+          {bars.length > 0 && <><h2>Where the time went</h2>{bars.map((b) => (
+            <div key={b.name}><div className="row between"><span>{short(b.name)}</span><span className="num">{b.minutes} min</span></div><div className="bar"><div style={{ width: `${(b.minutes / bars[0]!.minutes) * 100}%` }}><Dot area={b.name.split('/')[0]!} /></div></div></div>
+          ))}</>}
+          {day.isToday && daily && daily.slots.length > 0 && <section><h2>Daily targets</h2>
+            <ul className="list">{daily.slots.map((s) => (
+              <li key={s.id} className="item"><div className="grow"><strong>{s.label}</strong><p className="muted">{s.title ?? s.reason ?? `${s.minutes} min`}{s.title && s.reason && `. ${s.reason}`}</p></div>
+                {s.status === 'needs_definition' || (s.status === 'empty' && s.kind !== 'reading' && s.kind !== 'topic') ? <a href="#/settings/daily">Set up</a> : <span className={`badge s-${s.status}`}>{SLOT[s.status]}</span>}</li>
+            ))}</ul></section>}
+          {!day.isToday && day.slots.length > 0 && <p className="muted">Daily targets: {day.slots.map((s) => `${s.target} ${SLOT[s.status]?.toLowerCase()}`).join(', ')}</p>}
+          {aside(day.isToday ? 'Set aside today' : 'Set aside', [...day.deferred, ...day.blocked])}
+          {aside('Missed', day.missed)}
+          {aside('Canceled', day.canceled)}
+          <details><summary>Filter and export</summary>
+            <div className="stack">
+              <select aria-label="Area" value={areaId} onChange={(e) => setArea(e.target.value)}><option value="">Any area</option>{app.catalog.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+              <CategorySelect value={categoryId} empty="Any category" onChange={setCategory} />
+              <select aria-label="Goal" value={goalId} onChange={(e) => setGoal(e.target.value)}><option value="">Any goal</option>{app.catalog.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
+              <label className="field"><span>Export from</span><input type="date" value={from || day.date} max={day.date} onChange={(e) => setFrom(e.target.value)} /></label>
+              <div className="row"><a className="button" href={exportLink('md')}>Markdown</a><a className="button" href={exportLink('csv')}>CSV</a></div>
+            </div>
+          </details>
+        </div>
+      </div>
       {open && <TaskDialog id={open} onClose={() => { setOpen(null); void load(); }} />}
     </>
   );

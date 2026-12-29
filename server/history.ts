@@ -60,11 +60,12 @@ export function viewDay(ctx: Ctx, date: string, filter: HistoryFilter = {}) {
     return (!filter.areaId || t.area_id === filter.areaId) && (!filter.categoryId || t.category_id === filter.categoryId) && (!filter.goalId || t.goal_id === filter.goalId);
   };
   let trackedMs = 0;
-  const sessions: { taskId: number; title: string; minutes: number }[] = [];
+  const sessions: { taskId: number; title: string; category: string; minutes: number }[] = [];
   for (const [id, ms] of tracked) {
     if (!taskVisible(id)) continue;
     trackedMs += ms;
-    sessions.push({ taskId: id, title: ctx.db.get('SELECT title FROM task WHERE id = ?', id)!.title, minutes: Math.round(ms / MINUTE) });
+    const t = ctx.db.get('SELECT title, category_id FROM task WHERE id = ?', id)!;
+    sessions.push({ taskId: id, title: t.title, category: cats.find((c) => c.id === t.category_id)?.path ?? '', minutes: Math.round(ms / MINUTE) });
   }
 
   return {

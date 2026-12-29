@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AreaRow, type Article, type Category, type DailyView, type Interview, type Routine, type Settings as S, type State } from './api.ts';
 import { ZoneInput } from './Setup.tsx';
-import { CategorySelect, DateTime, Dialog, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, useApp } from './ui.tsx';
+import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, useApp } from './ui.tsx';
 
 const TABS = { areas: 'Areas', routines: 'Routines', interviews: 'Interviews', daily: 'Daily targets', reading: 'Reading', claude: 'Claude', general: 'General', backups: 'Backups' } as const;
 type Tab = keyof typeof TABS;
@@ -12,7 +12,7 @@ export function Settings({ tab }: { tab: string }) {
   return (
     <>
       <div className="head"><h1>Settings</h1></div>
-      <nav className="tabs" aria-label="Settings">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} href={`#/settings/${t}`} aria-current={t === active ? 'page' : undefined}>{TABS[t]}</a>)}</nav>
+      <nav className="tabs" aria-label="Settings">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} className="button chip" href={`#/settings/${t}`} aria-current={t === active ? 'page' : undefined}>{TABS[t]}</a>)}</nav>
       <View />
     </>
   );
@@ -54,8 +54,9 @@ function Areas() {
           <AreaHead a={a} patch={(b) => void patch(`/areas/${a.id}`, b, a.name)} />
           <ul className="list">
             {app.catalog.categories.filter((c) => c.areaId === a.id && (showArchived || !c.ownArchived)).map((c) => (
-              <li key={c.id} className="item"><button className="title grow" onClick={() => setCategory(c)}>{c.name}</button>
-                <span className="small muted">{[c.ownArchived && 'Archived', c.ownPaused && 'Paused', c.override && c.overrideExpiresAt ? `${PRIORITY_LABEL[c.override]} until ${formatWhen(c.overrideExpiresAt, app.state.focus.zone)}` : c.priority && PRIORITY_LABEL[c.priority]].filter(Boolean).join(' · ')}</span></li>
+              <li key={c.id} className="item"><Dot area={a.name} /><button className="title" onClick={() => setCategory(c)}>{c.name}</button><span className="grow" />
+                <span className="small muted">{[c.ownArchived && 'Archived', c.ownPaused && 'Paused', c.override && c.overrideExpiresAt ? `${PRIORITY_LABEL[c.override]} until ${formatWhen(c.overrideExpiresAt, app.state.focus.zone)}` : null].filter(Boolean).join(', ')}</span>
+                <PrioritySelect label={`Priority of ${c.name}`} value={c.priority} onChange={(priority) => void patch(`/categories/${c.id}`, { priority })} /></li>
             ))}
           </ul>
           <AddName label={`New category in ${a.name}`} onAdd={(n) => void add({ name: n, areaId: a.id })} />

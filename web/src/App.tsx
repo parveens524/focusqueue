@@ -98,28 +98,39 @@ export function App() {
   if (!app.state.focus.setupDone) return <Context.Provider value={app}><Setup /></Context.Provider>;
 
   const [view = '', arg] = path;
+  const { focus, today } = app.state;
+  const ended = focus.state === 'suspended';
   const page = view === 'queue' ? <Queue /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
     : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'areas'} /> : <Focus />;
-  const link = (to: string, text: string) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}</a>;
+  const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{count !== undefined && ` ${count}`}</a>;
+  const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
   return (
     <Context.Provider value={app}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <header className="top">
-        <a className="brand" href="#/" aria-label="FocusQueue, back to the current task"><img src="/icon.svg" alt="" width={22} height={22} />{view !== '' && <span>Back to focus</span>}</a>
-        <Capture />
+        <a className="brand" href="#/">FocusQueue</a>
+        <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
+        <div className="top-day">
+          <span>{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
+          <button disabled={busy} onClick={() => { location.hash = '#/'; void app.act(ended ? 'resume' : 'end_day'); }}>{ended ? 'Resume day' : 'End day'}</button>
+        </div>
       </header>
       {offline && <p className="banner error" role="alert">{offline}</p>}
-      <main id="main" tabIndex={-1} className={view === '' ? 'page focus-page' : 'page'}>{page}</main>
-      <footer className="foot"><nav aria-label="Main">{link('queue', 'Queue')}{link('today', 'Today')}{link('settings', 'Settings')}</nav></footer>
-      <div aria-live="polite">
-        {toast && (
-          <div className={`toast ${toast.tone ?? ''}`}>
-            <span>{toast.text}</span>
-            {toast.undo && <button className="link" onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
-            <button className="link" aria-label="Dismiss message" onClick={() => setToast(null)}>✕</button>
-          </div>
-        )}
-      </div>
+      <main id="main" tabIndex={-1} className={`page ${view}`}>{page}</main>
+      <div className="dock"><div className="dock-in">
+        <div role="status">
+          {toast && (
+            <div className="toast">
+              <span>{toast.text}</span>
+              <div>
+                {toast.undo && <button className="undo" onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
+                <button onClick={() => setToast(null)}>Dismiss</button>
+              </div>
+            </div>
+          )}
+        </div>
+        <Capture examples={view === '' && !focus.current?.running} />
+      </div></div>
       {confirmation && (
         <Dialog title={confirmation.title} onClose={() => setConfirmation(null)}>
           <div className="row end">

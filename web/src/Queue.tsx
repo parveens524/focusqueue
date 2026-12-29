@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Priority, type QueueView } from './api.ts';
 import { startSelection } from './Capture.tsx';
-import { CategorySelect, DateTime, Dialog, Empty, Field, FollowSelect, formatWhen, place, PriorityBadge, PrioritySelect, useApp } from './ui.tsx';
+import { HiddenDeadlines } from './Focus.tsx';
+import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatWhen, PRIORITY_LABEL, PrioritySelect, useApp } from './ui.tsx';
 
 type Task = QueueView['eligible'][number] | QueueView['excluded'][number];
 const GROUPS: Record<string, string> = {
-  waiting: 'Waiting', blocked: 'Blocked', filtered: 'Hidden by the current filter', unestimated: 'No estimate', skipped: 'Skipped once', paused: 'Paused or archived',
+  filtered: 'Hidden by the current filter', unestimated: 'No estimate', skipped: 'Skipped once', paused: 'Paused or archived',
 };
 
 export function Queue() {
@@ -30,49 +31,62 @@ export function Queue() {
   const chosen = all.filter((t) => picked.includes(t.id));
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const start = async (id: number) => { if (await app.act('choose', {}, id)) location.hash = '#/'; };
+  const reprioritize = async (t: { id: number; revision: number }, priority: Priority | null) => {
+    await app.attempt(() => api('PATCH', `/tasks/${t.id}`, { revision: t.revision, priority }));
+    await app.refresh();
+    void load();
+  };
+  const parked = q.excluded.filter((t) => t.group === 'waiting' || t.group === 'blocked');
+  const filtering = Object.values(filter).some(Boolean);
   const set = (k: keyof typeof filter) => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value });
 
   return (
     <>
-      <div className="head"><h1>Queue</h1><nav className="inline"><a href="#/plans">Plans</a><a href="#/reviews">Reviews</a></nav></div>
-      {focus.current && <p className="now">Now: <a href="#/">{focus.current.title}</a></p>}
-      <div className="filters">
-        <select aria-label="Goal" value={filter.goalId} onChange={set('goalId')}><option value="">Any goal</option>{q.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
-        <CategorySelect value={Number(filter.categoryId) || null} empty="Any category" onChange={(v) => setFilter({ ...filter, categoryId: v ? String(v) : '' })} />
-        <select aria-label="Tag" value={filter.tag} onChange={set('tag')}><option value="">Any tag</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
-        <select aria-label="Duration" value={filter.maxMinutes} onChange={set('maxMinutes')}><option value="">Any length</option>{[10, 15, 30, 60].map((n) => <option key={n} value={n}>Up to {n} min</option>)}</select>
-        <select aria-label="Type" value={filter.kind} onChange={set('kind')}><option value="">Tasks and reviews</option><option value="task">Tasks</option><option value="review">Reviews</option><option value="followup">Follow-ups</option></select>
-      </div>
-      <FocusScope />
+      <div className="head"><h1>Queue</h1><FocusScope /></div>
+      <HiddenDeadlines />
+      <details open={filtering || undefined}><summary>More filters and plans</summary>
+        <div className="filters">
+          <select aria-label="Goal" value={filter.goalId} onChange={set('goalId')}><option value="">Any goal</option>{q.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
+          <CategorySelect value={Number(filter.categoryId) || null} empty="Any category" onChange={(v) => setFilter({ ...filter, categoryId: v ? String(v) : '' })} />
+          <select aria-label="Tag" value={filter.tag} onChange={set('tag')}><option value="">Any tag</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
+          <select aria-label="Duration" value={filter.maxMinutes} onChange={set('maxMinutes')}><option value="">Any length</option>{[10, 15, 30, 60].map((n) => <option key={n} value={n}>Up to {n} min</option>)}</select>
+          <select aria-label="Type" value={filter.kind} onChange={set('kind')}><option value="">Tasks and reviews</option><option value="task">Tasks</option><option value="review">Reviews</option><option value="followup">Follow-ups</option></select>
+          <a className="button quiet" href="#/plans">Plans and goals</a>
+        </div>
+      </details>
       {chosen.length > 0 && (
         <div className="selection" role="status">
-          <span>{chosen.length} selected · {chosen.reduce((n, t) => n + (t.estimate ?? 0), 0)} min</span>
+          <span>{chosen.length} selected, {chosen.reduce((n, t) => n + (t.estimate ?? 0), 0)} min</span>
           <button className="primary" onClick={() => void startSelection(app, picked)}>Focus on selection</button><button className="link" onClick={() => setPicked([])}>Clear</button>
         </div>
       )}
-      {q.eligible.length === 0 ? <Empty>Nothing else is ready.</Empty> : (
-        <ol className="list">
-          {q.eligible.map((t) => (
-            <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} zone={focus.zone}
-              note={`${t.reason}${t.stale ? ' Ready for over a week. Still worth doing?' : ''}`} badge={<PriorityBadge value={t.effectivePriority} />}>
-              <button onClick={() => void start(t.id)}>Start now</button>
-              {q.pinId === t.id ? <button className="quiet" onClick={() => void app.act('unpin')}>Unpin</button> : <button className="quiet" onClick={() => void app.act('pin', {}, t.id)}>Pin next</button>}
-            </Row>
-          ))}
-        </ol>
-      )}
+      <div className="sheet"><ol className="list">
+        {focus.current && !filtering && (
+          <Row t={{ ...focus.current, scenario: focus.current.scenario?.title ?? null }} number="Now" note={focus.current.reason ?? ""} edit={setEditing} zone={focus.zone}
+            priority={<PrioritySelect label={`Priority of ${focus.current.title}`} value={focus.current.priority} onChange={(p) => void reprioritize(focus.current!, p)} />}>
+            <a className="button lime" href="#/">Back to this card</a>
+          </Row>
+        )}
+        {q.eligible.map((t, n) => (
+          <Row key={t.id} t={t} number={String(n + 1)} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} zone={focus.zone}
+            note={`${t.reason}${t.stale ? ' Ready for over a week. Still worth doing?' : ''}`}
+            priority={<PrioritySelect label={`Priority of ${t.title}`} value={t.priority} inherit={t.priority ? 'Inherit' : `${PRIORITY_LABEL[t.effectivePriority]} (inherited)`} onChange={(p) => void reprioritize(t, p)} />}>
+            {q.pinId === t.id ? <button className="pinned" onClick={() => void app.act('unpin')}>Pinned</button> : <button onClick={() => void app.act('pin', {}, t.id)}>Pin next</button>}
+            <button className="primary" onClick={() => void start(t.id)}>Start now</button>
+          </Row>
+        ))}
+      </ol>{q.eligible.length === 0 && <Empty>{filtering ? 'Nothing is ready with these filters.' : 'Nothing else is ready.'}</Empty>}</div>
+      {parked.length > 0 && <section><h2>Not ready yet</h2>
+        <ul className="list">{parked.map((t) => (
+          <li key={t.id} className="item q"><div className="grow"><button className="title" onClick={() => setEditing(t.id)}>{t.title}</button></div><span className="grow muted">{t.reason}</span>
+            {t.blockReason && <button onClick={() => void app.act('unblock', {}, t.id)}>Make it ready</button>}</li>
+        ))}</ul></section>}
       {Object.entries(GROUPS).map(([g, title]) => {
         const items = q.excluded.filter((t) => t.group === g);
         return items.length > 0 && (
-          <details key={g} open={g === 'waiting' || g === 'blocked'}>
+          <details key={g}>
             <summary>{title} ({items.length})</summary>
-            <ul className="list">
-              {items.map((t) => (
-                <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} note={t.reason} zone={focus.zone}>
-                  {t.blockReason && <button onClick={() => void app.act('unblock', {}, t.id)}>Unblock</button>}
-                </Row>
-              ))}
-            </ul>
+            <ul className="list">{items.map((t) => <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} note={t.reason} zone={focus.zone} />)}</ul>
           </details>
         );
       })}
@@ -81,42 +95,44 @@ export function Queue() {
   );
 }
 
-function Row({ t, picked, toggle, edit, note, badge, children, zone }: {
-  t: Task; picked: boolean; toggle: (id: number) => void; edit: (id: number) => void; note: string; badge?: React.ReactNode; children?: React.ReactNode; zone: string;
+function Row({ t, number, picked, toggle, edit, note, priority, children, zone }: {
+  t: Pick<Task, 'id' | 'title' | 'area' | 'category' | 'scenario' | 'estimate' | 'dueAt'>; number?: string; picked?: boolean; toggle?: (id: number) => void; edit: (id: number) => void; note: string; priority?: React.ReactNode; children?: React.ReactNode; zone: string;
 }) {
   return (
-    <li className="item">
-      <input type="checkbox" checked={picked} onChange={() => toggle(t.id)} aria-label={`Select ${t.title}`} />
+    <li className={`item q ${number === 'Now' ? 'now' : ''}`}>
+      {toggle ? <input type="checkbox" checked={!!picked} onChange={() => toggle(t.id)} aria-label={`Select ${t.title}`} /> : <span className="spacer" />}
+      {number && <span className="num-col">{number}</span>}
       <div className="grow">
         <button className="title" onClick={() => edit(t.id)}>{t.title}</button>
-        <p className="muted small">{place(t.area, t.category)}{t.scenario && t.scenario !== t.title && ` · ${t.scenario}`}{t.estimate && ` · ${t.estimate} min`}{t.dueAt && ` · due ${formatWhen(t.dueAt, zone)}`}</p>
-        <p className="small">{badge} {note}</p>
+        <p className="meta"><Dot area={t.area} />{[t.category, t.scenario !== t.title && t.scenario, t.estimate && `${t.estimate} min`, t.dueAt && `due ${formatWhen(t.dueAt, zone)}`].filter(Boolean).join(', ')}</p>
       </div>
-      <div className="row">{children}</div>
+      <span className="why">{note}</span>
+      {priority}
+      {children && <div className="row">{children}</div>}
     </li>
   );
 }
 
+/** Limits what the focus card may offer. The filters below it only change this list. */
 function FocusScope() {
   const { state: { focus: f }, catalog, act } = useApp();
-  const value = f.selection ? 'selection' : f.scope.goalId ? `g${f.scope.goalId}` : f.scope.categoryId ? `c${f.scope.categoryId}` : f.scope.areaId ? `a${f.scope.areaId}` : '';
+  const narrow = f.scope.goalId ? `g${f.scope.goalId}` : f.scope.categoryId ? `c${f.scope.categoryId}` : '';
+  const all = !f.selection && !narrow && !f.scope.areaId;
   return (
-    <div className="scope-bar">
-      <label>Focus only on{' '}
-        <select value={value} onChange={(e) => {
-          const v = e.target.value;
-          const id = Number(v.slice(1));
-          void act('scope', { scope: v[0] === 'g' ? { goalId: id } : v[0] === 'c' ? { categoryId: id } : v[0] === 'a' ? { areaId: id } : {} });
-        }}>
-          <option value="">Everything</option>
-          {f.selection && <option value="selection" disabled>Your selection</option>}
-          <optgroup label="Areas">{catalog.areas.filter((a) => !a.archived).map((a) => <option key={a.id} value={`a${a.id}`}>{a.name}</option>)}</optgroup>
-          <optgroup label="Categories">{catalog.categories.filter((c) => !c.archived).map((c) => <option key={c.id} value={`c${c.id}`}>{c.path.replace('/', ' / ')}</option>)}</optgroup>
-          {catalog.goals.length > 0 && <optgroup label="Goals">{catalog.goals.map((g) => <option key={g.id} value={`g${g.id}`}>{g.title}</option>)}</optgroup>}
-        </select>
-      </label>
-      <label>for <select aria-label="Time limit" value={f.scope.maxMinutes ?? ''} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), maxMinutes: Number(e.target.value) || null })}>
-        <option value="">any length</option>{[10, 15, 30, 45, 60].map((n) => <option key={n} value={n}>up to {n} min</option>)}</select></label>
+    <div className="inline" role="group" aria-label="Focus only on">
+      <button className="chip" aria-pressed={all} onClick={() => void act('scope', { scope: {} })}>Everything</button>
+      {f.selection && <button className="chip" aria-pressed="true" onClick={() => void act('clear_selection')}>Your selection</button>}
+      {catalog.areas.filter((a) => !a.archived && a.name !== 'Inbox').map((a) => <button key={a.id} className="chip" aria-pressed={!f.selection && f.scope.areaId === a.id} onClick={() => void act('scope', { scope: { areaId: a.id } })}>{a.name}</button>)}
+      <select aria-label="Focus on one category or goal" value={narrow} onChange={(e) => {
+        const id = Number(e.target.value.slice(1));
+        void act('scope', { scope: e.target.value[0] === 'g' ? { goalId: id } : e.target.value[0] === 'c' ? { categoryId: id } : {} });
+      }}>
+        <option value="">One category or goal</option>
+        <optgroup label="Categories">{catalog.categories.filter((c) => !c.archived).map((c) => <option key={c.id} value={`c${c.id}`}>{c.name}</option>)}</optgroup>
+        {catalog.goals.length > 0 && <optgroup label="Goals">{catalog.goals.map((g) => <option key={g.id} value={`g${g.id}`}>{g.title}</option>)}</optgroup>}
+      </select>
+      <label className="inline">Fits in <select value={f.scope.maxMinutes ?? ''} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), maxMinutes: Number(e.target.value) || null })}>
+        <option value="">any time</option>{[10, 15, 20, 30, 45, 60].map((n) => <option key={n} value={n}>{n} min</option>)}</select></label>
       {f.scope.maxMinutes && <label className="check"><input type="checkbox" checked={f.scope.showUnestimated} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), showUnestimated: e.target.checked })} /> Show unestimated</label>}
     </div>
   );
