@@ -44,6 +44,10 @@ export function App() {
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('hashchange', onHash); };
   }, [refresh, reloadCatalog]);
 
+  // The page scrolls inside the shell, so each screen has to start at its top.
+  const place = path.join('/');
+  useEffect(() => { document.getElementById('main')?.scrollTo(0, 0); }, [place]);
+
   // Wake exactly when the next waiting task is released.
   const release = state?.focus.current ? null : state?.focus.nextRelease?.at;
   useEffect(() => {
@@ -69,7 +73,7 @@ export function App() {
       if (pending.current) return undefined;
       pending.current = true;
       setBusy(true);
-      const retry = (extra: ActionOptions) => () => { void act(action, { ...options, ...extra }, taskId); };
+      const retry = (extra: ActionOptions) => () => { void act(action, { ...options, ...extra }, taskId).then((r) => { if (r && action === 'choose') location.hash = '#/'; }); };
       try {
         const r = await api('POST', '/focus/actions', { action, options, taskId, revision: latest.current!.focus.revision, commandId: newId() });
         setState({ focus: r.focus, today: r.today });
@@ -102,16 +106,16 @@ export function App() {
   const ended = focus.state === 'suspended';
   const page = view === 'queue' ? <Queue /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
     : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'areas'} /> : <Focus />;
-  const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{count !== undefined && ` ${count}`}</a>;
+  const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{!!count && <span>{count}</span>}</a>;
   const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
   return (
     <Context.Provider value={app}>
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <header className="top">
-        <a className="brand" href="#/">FocusQueue</a>
+        <a className="brand" href="#/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="9" /><path d="M11 6v5l3 2" /></svg>FocusQueue</a>
         <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
         <div className="top-day">
-          <span>{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
+          <span className="wide-only">{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
           <button disabled={busy} onClick={() => { location.hash = '#/'; void app.act(ended ? 'resume' : 'end_day'); }}>{ended ? 'Resume day' : 'End day'}</button>
         </div>
       </header>
@@ -129,7 +133,7 @@ export function App() {
             </div>
           )}
         </div>
-        <Capture examples={view === '' && !focus.current?.running} />
+        <Capture />
       </div></div>
       {confirmation && (
         <Dialog title={confirmation.title} onClose={() => setConfirmation(null)}>

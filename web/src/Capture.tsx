@@ -10,12 +10,13 @@ type Pending = Exclude<CaptureResult, { kind: 'task' }>;
 
 const EXAMPLES = ['Finish the design doc by noon tomorrow, urgent', 'Kafka, Redis, consistent hashing'];
 
-export function Capture({ examples }: { examples: boolean }) {
+export function Capture() {
   const app = useApp();
   const [text, setText] = useState('');
   const [pending, setPending] = useState<{ result: Pending; text: string; requestId: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [reads, setReads] = useState<{ kind: string; text: string } | null>(null);
+  const [examples, setExamples] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   // The same text keeps its request ID until it is stored, so a resend cannot duplicate it.
   const request = useRef(newId());
@@ -25,8 +26,10 @@ export function Capture({ examples }: { examples: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === '/' && !(e.target as HTMLElement).closest('input, textarea, select, dialog')) { e.preventDefault(); input.current?.focus(); }
     };
+    const close = () => setExamples(false);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('hashchange', close);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', close); };
   }, []);
 
   useEffect(() => {
@@ -43,6 +46,7 @@ export function Capture({ examples }: { examples: boolean }) {
     if (!r) return;
     app.setState({ focus: r.focus, today: r.today });
     setText('');
+    setExamples(false);
     request.current = newId();
     if (r.kind === 'task') {
       setPending(null);
@@ -61,12 +65,12 @@ export function Capture({ examples }: { examples: boolean }) {
   return (
     <>
       <form className="capture" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !sending) void send({ text, requestId: request.current }); }}>
-        <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)} aria-label="Add a task, a topic, a list of topics or a goal. Shift and Enter starts a new line." placeholder="Add a task, topic or goal" maxLength={8000}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} />
-        <button className="primary" disabled={sending}>{reads?.kind === 'planning' ? 'Plan it' : 'Add'}</button>
+        <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)} onFocus={() => setExamples(true)} aria-label="Add a task, a topic, a list of topics or a goal. Shift and Enter starts a new line." placeholder="Add a task, topic or goal" maxLength={8000}
+          onKeyDown={(e) => { if (e.key === 'Escape') setExamples(false); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} />
+        <button className={text.trim() ? 'primary' : 'soft'} disabled={sending}>{reads?.kind === 'planning' ? 'Plan it' : 'Add'}</button>
       </form>
       {reads && <p className="reads">{reads.text}</p>}
-      {examples && !text && <p className="tries"><span>Try</span>{EXAMPLES.map((e) => <button key={e} className="link" onClick={() => { setText(e); input.current?.focus(); }}>{e}</button>)}</p>}
+      {examples && !text && <p className="tries"><span>Try</span>{EXAMPLES.map((e) => <button key={e} type="button" onClick={() => { setText(e); input.current?.focus(); }}>{e}</button>)}</p>}
       {pending && <Resolve key={pending.requestId} {...pending} zone={zone} onClose={() => setPending(null)} send={send} />}
     </>
   );

@@ -45,7 +45,9 @@ export function Queue() {
       <div className="head"><h1>Queue</h1><FocusScope /></div>
       <HiddenDeadlines />
       <details open={filtering || undefined}><summary>More filters and plans</summary>
+        <NarrowScope />
         <div className="filters">
+          <span className="muted">Show in this list</span>
           <select aria-label="Goal" value={filter.goalId} onChange={set('goalId')}><option value="">Any goal</option>{q.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
           <CategorySelect value={Number(filter.categoryId) || null} empty="Any category" onChange={(v) => setFilter({ ...filter, categoryId: v ? String(v) : '' })} />
           <select aria-label="Tag" value={filter.tag} onChange={set('tag')}><option value="">Any tag</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>
@@ -64,7 +66,7 @@ export function Queue() {
         {focus.current && !filtering && (
           <Row t={{ ...focus.current, scenario: focus.current.scenario?.title ?? null }} number="Now" note={focus.current.reason ?? ""} edit={setEditing} zone={focus.zone}
             priority={<PrioritySelect label={`Priority of ${focus.current.title}`} value={focus.current.priority} onChange={(p) => void reprioritize(focus.current!, p)} />}>
-            <a className="button lime" href="#/">Back to this card</a>
+            <a className="button wash" href="#/">Back to this card</a>
           </Row>
         )}
         {q.eligible.map((t, n) => (
@@ -72,7 +74,7 @@ export function Queue() {
             note={`${t.reason}${t.stale ? ' Ready for over a week. Still worth doing?' : ''}`}
             priority={<PrioritySelect label={`Priority of ${t.title}`} value={t.priority} inherit={t.priority ? 'Inherit' : `${PRIORITY_LABEL[t.effectivePriority]} (inherited)`} onChange={(p) => void reprioritize(t, p)} />}>
             {q.pinId === t.id ? <button className="pinned" onClick={() => void app.act('unpin')}>Pinned</button> : <button onClick={() => void app.act('pin', {}, t.id)}>Pin next</button>}
-            <button className="primary" onClick={() => void start(t.id)}>Start now</button>
+            <button className="soft" onClick={() => void start(t.id)}>Start now</button>
           </Row>
         ))}
       </ol>{q.eligible.length === 0 && <Empty>{filtering ? 'Nothing is ready with these filters.' : 'Nothing else is ready.'}</Empty>}</div>
@@ -123,6 +125,20 @@ function FocusScope() {
       <button className="chip" aria-pressed={all} onClick={() => void act('scope', { scope: {} })}>Everything</button>
       {f.selection && <button className="chip" aria-pressed="true" onClick={() => void act('clear_selection')}>Your selection</button>}
       {catalog.areas.filter((a) => !a.archived && a.name !== 'Inbox').map((a) => <button key={a.id} className="chip" aria-pressed={!f.selection && f.scope.areaId === a.id} onClick={() => void act('scope', { scope: { areaId: a.id } })}>{a.name}</button>)}
+      {narrow && <button className="chip" aria-pressed="true" onClick={() => void act('scope', { scope: {} })}>{f.scope.name?.split('/').at(-1)}</button>}
+      <label className="inline">Fits in <select value={f.scope.maxMinutes ?? ''} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), maxMinutes: Number(e.target.value) || null })}>
+        <option value="">any time</option>{[10, 15, 20, 30, 45, 60].map((n) => <option key={n} value={n}>{n} min</option>)}</select></label>
+      {f.scope.maxMinutes && <label className="check"><input type="checkbox" checked={f.scope.showUnestimated} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), showUnestimated: e.target.checked })} /> Show unestimated</label>}
+    </div>
+  );
+}
+
+/** Keeps the focus card to a single category or goal. */
+function NarrowScope() {
+  const { state: { focus: f }, catalog, act } = useApp();
+  const narrow = f.scope.goalId ? `g${f.scope.goalId}` : f.scope.categoryId ? `c${f.scope.categoryId}` : '';
+  return (
+    <label className="filters"><span className="muted">Focus only on</span>
       <select aria-label="Focus on one category or goal" value={narrow} onChange={(e) => {
         const id = Number(e.target.value.slice(1));
         void act('scope', { scope: e.target.value[0] === 'g' ? { goalId: id } : e.target.value[0] === 'c' ? { categoryId: id } : {} });
@@ -131,10 +147,7 @@ function FocusScope() {
         <optgroup label="Categories">{catalog.categories.filter((c) => !c.archived).map((c) => <option key={c.id} value={`c${c.id}`}>{c.name}</option>)}</optgroup>
         {catalog.goals.length > 0 && <optgroup label="Goals">{catalog.goals.map((g) => <option key={g.id} value={`g${g.id}`}>{g.title}</option>)}</optgroup>}
       </select>
-      <label className="inline">Fits in <select value={f.scope.maxMinutes ?? ''} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), maxMinutes: Number(e.target.value) || null })}>
-        <option value="">any time</option>{[10, 15, 20, 30, 45, 60].map((n) => <option key={n} value={n}>{n} min</option>)}</select></label>
-      {f.scope.maxMinutes && <label className="check"><input type="checkbox" checked={f.scope.showUnestimated} onChange={(e) => void act('scope', { scope: scopeIds(f.scope), showUnestimated: e.target.checked })} /> Show unestimated</label>}
-    </div>
+    </label>
   );
 }
 const scopeIds = ({ areaId, categoryId, goalId }: { areaId?: number; categoryId?: number; goalId?: number }) => ({ areaId, categoryId, goalId });

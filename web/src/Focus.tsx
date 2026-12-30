@@ -1,20 +1,18 @@
 import { useEffect, useState } from 'react';
-import { api, type DailyView, type DayView, type Follow, type Interview, type State } from './api.ts';
-import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, LinkOrText, place, safeLink, useApp } from './ui.tsx';
-import { addDays, DAY, localDate, MINUTE } from '../../server/time.ts';
+import { api, type DailyView, type DayView, type Follow, type Interview, type QueueView, type State } from './api.ts';
+import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, hue, LinkOrText, place, safeLink, useApp } from './ui.tsx';
+import { addDays, localDate, localTime, MINUTE } from '../../server/time.ts';
 
 export function Focus() {
   const { state: { focus: f }, act } = useApp();
   return (
-    <>
+    <div className="focus">
+      <Day />
       <Scope />
       {f.notice && <p className="banner">{f.notice} <button className="link" onClick={() => void act('dismiss_notice')}>Dismiss</button></p>}
       <HiddenDeadlines />
-      <div className="focus-cols">
-        {f.current ? <Card key={f.current.id} /> : <Idle />}
-        {!f.current?.running && <Rail />}
-      </div>
-    </>
+      {f.current ? <Card key={f.current.id} /> : <Idle />}
+    </div>
   );
 }
 
@@ -28,40 +26,49 @@ export function HiddenDeadlines() {
   );
 }
 
-/** What is behind you, what is now and what is fixed later today. Hidden while the timer runs. */
-function Rail() {
+/** The day on one line: targets, the next interview, finished work, now, and what opens later. */
+function Day() {
   const { state: { focus: f } } = useApp();
-  const [data, setData] = useState<{ day: DayView; daily: DailyView; interviews: Interview[] } | null>(null);
+  const [data, setData] = useState<{ day: DayView; daily: DailyView; interviews: Interview[]; queue: QueueView } | null>(null);
   useEffect(() => {
     let stale = false;
-    Promise.all([api<DayView>('GET', '/history'), api<DailyView>('GET', '/daily-plan'), api('GET', '/interviews')])
-      .then(([day, daily, i]) => { if (!stale) setData({ day, daily, interviews: i.interviews }); }).catch(() => {});
+    Promise.all([api<DayView>('GET', '/history'), api<DailyView>('GET', '/daily-plan'), api('GET', '/interviews'), api<QueueView>('GET', '/queue')])
+      .then(([day, daily, i, queue]) => { if (!stale) setData({ day, daily, interviews: i.interviews, queue }); }).catch(() => {});
     return () => { stale = true; };
   }, [f.revision]);
-  if (!data) return <aside className="rail" aria-label="Your day" />;
+  if (!data) return <section className="day" aria-label="Your day" />;
   const { day, daily } = data;
-  const past = [...day.completed, ...day.followups, ...day.reviews].sort((a, b) => a.at - b.at).slice(-4);
-  const later = f.nextRelease && localDate(f.nextRelease.at, f.zone) === day.date ? f.nextRelease : null;
+  const minute = (ms: number) => { const [h, m] = localTime(ms, f.zone).split(':'); return Number(h) * 60 + Number(m); };
+  const past = [...day.completed, ...day.followups, ...day.reviews].map((e) => { const end = minute(e.at); const size = e.minutes || 5; return { key: `p${e.at}`, title: e.title, area: e.category.split('/')[0]!, start: Math.max(0, end - size), size: Math.min(size, end), ahead: false }; });
+  const ahead = data.queue.excluded.filter((t) => t.group === 'waiting').flatMap((t) => {
+    const at = Math.max(t.availableAt ?? 0, t.snoozeUntil ?? 0);
+    return at > f.now && localDate(at, f.zone) === day.date ? [{ key: `a${t.id}`, title: t.title, area: t.area, start: minute(at), size: t.estimate ?? 15, ahead: true }] : [];
+  }).sort((a, b) => a.start - b.start);
+  const now = minute(f.now);
+  const blocks = [...past, ...ahead];
+  // Waking hours by default, and the whole morning or evening once something falls outside them.
+  const from = Math.min(now, ...blocks.map((b) => b.start)) < 360 ? 0 : 360;
+  const to = Math.max(now, ...blocks.map((b) => b.start + (b.ahead ? 1 : b.size))) > 1320 ? 1440 : 1320;
+  const x = (m: number) => (Math.min(Math.max(m, from), to) - from) / (to - from) * 100;
+  const hour = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   const interview = data.interviews.find((i) => i.status === 'confirmed' && i.startAt && i.startAt > f.now);
+  const soon = (ms: number) => (localDate(ms, f.zone) === addDays(day.date, 1) ? `tomorrow ${localTime(ms, f.zone)}` : formatWhen(ms, f.zone, f.now));
   return (
-    <aside className="rail" aria-label="Your day">
-      <section><h2>Your day</h2>
-        {past.length + (f.current ? 1 : 0) + (later ? 1 : 0) === 0 ? <p className="muted">Finished work appears here.</p> : (
-          <ol className="trail">
-            {past.map((e, n) => <li key={n}><span>{e.time}</span><span>{e.title}</span></li>)}
-            {f.current && <li className="current"><span>Now</span><span>{f.current.title}</span></li>}
-            {later && <li><span>{formatWhen(later.at, f.zone, f.now)}</span><span>{later.title}</span></li>}
-          </ol>
-        )}
-      </section>
-      {daily.slots.length > 0 && <section><h2>Daily targets</h2>
-        <ul className="targets">{daily.slots.map((s) => <li key={s.id}><strong>{s.label}</strong>{s.status === 'needs_definition' ? <a href="#/settings/daily">Define it</a> : <span>{s.status === 'done' ? 'Done' : s.status === 'deferred' ? 'Deferred' : `${s.minutes} min`}</span>}</li>)}</ul>
-      </section>}
-      {interview && <section><h2>Next interview</h2>
-        <p>{[interview.round || 'Interview', interview.company].filter(Boolean).join(' at ')}, {formatWhen(interview.startAt!, f.zone, f.now)}</p>
-        <p className="muted">{interview.competencies.length > 0 && `${interview.competencies.join(', ')}. `}{interview.startAt! - f.now <= 7 * DAY ? 'Matching tasks move up until it starts.' : 'Matching tasks move up in the week before it.'}</p>
-      </section>}
-    </aside>
+    <section className="day" aria-label="Your day">
+      <ul className="targets">
+        {daily.slots.map((s) => <li key={s.id}><span aria-hidden="true" className={`ring ${s.status === 'done' ? 'done' : ''}`} /><span>{s.label}</span>
+          {s.status === 'needs_definition' ? <a href="#/settings/daily">Define it</a> : <span className="wide-only" title={s.title ?? s.reason ?? undefined}>{s.status === 'done' ? 'Done' : s.status === 'deferred' ? 'Deferred' : `${s.minutes}m`}</span>}
+          {s.status === 'done' && <span className="sr-only">Done</span>}</li>)}
+        {interview && <li className="wide-only"><Dot area="Interview" /><span title={[interview.round, interview.company].filter(Boolean).join(' at ')}>Interview</span><span>{soon(interview.startAt!)}</span></li>}
+      </ul>
+      <div role="img" aria-label={[`${past.length} finished today`, ahead[0] && `next ${ahead[0].title} at ${hour(ahead[0].start)}`].filter(Boolean).join(', ')}>
+        <div className="ribbon">
+          {blocks.map((b) => <span key={b.key} title={`${hour(b.start)} ${b.title}`} className={`a-${hue(b.area)} ${b.ahead ? 'ahead' : ''}`} style={{ left: `min(${x(b.start)}%, 100% - 8px)`, width: `${x(b.start + b.size) - x(b.start)}%` }} />)}
+          <span className="now" style={{ left: `min(${x(now)}%, 100% - 2px)` }} />
+        </div>
+        <div className="hours">{[0, 1, 2, 3, 4].map((n) => <span key={n}>{hour(from + (to - from) * n / 4)}</span>)}</div>
+      </div>
+    </section>
   );
 }
 
@@ -91,6 +98,25 @@ const clock = (ms: number) => {
   return `${h ? `${h}:` : ''}${String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
+const TICKS = Array.from({ length: 120 }, (_, i) => {
+  const turn = i * Math.PI / 60;
+  const at = (r: number) => [(180 + r * Math.sin(turn)).toFixed(1), (180 - r * Math.cos(turn)).toFixed(1)] as const;
+  return { inner: at(i % 10 ? 154 : 148), outer: at(170) };
+});
+
+/** A one-hour face. The estimate is tinted and time spent is solid; longer estimates share the full circle. */
+function Dial({ spent, estimate, time, pace }: { spent: number; estimate: number | null; time: string; pace: string }) {
+  const lap = Math.min(estimate ?? 0, 60);
+  const done = estimate ? spent * (lap / estimate) : spent;
+  return (
+    <div className="dial">
+      <svg viewBox="0 0 360 360" aria-hidden="true"><circle cx="180" cy="180" r="134" />
+        {TICKS.map(({ inner, outer }, i) => <line key={i} x1={inner[0]} y1={inner[1]} x2={outer[0]} y2={outer[1]} className={i / 2 < done ? 'on' : i / 2 < lap ? 'plan' : undefined} />)}</svg>
+      <div><span className={`clock ${time.length > 5 ? 'long' : ''}`} role="timer" aria-label="Time tracked">{time}</span><span className="pace">{pace}</span></div>
+    </div>
+  );
+}
+
 /** Ticked steps are a convenience for the card in front of you, so they stay in this browser. */
 function useTicks(taskId: number): [number[], (n: number) => void] {
   const KEY = 'focusqueue-steps';
@@ -114,7 +140,7 @@ function Card() {
   const [notes, setNotes] = useState(t.notes as string);
   const [artifact, setArtifact] = useState(t.artifact as string);
   const [follow, setFollow] = useState<Follow | null>(null);
-  const [panel, setPanel] = useState<'later' | 'blocked' | 'waiting' | null>(null);
+  const [panel, setPanel] = useState<'later' | 'blocked' | 'waiting' | 'notes' | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [ticked, tick] = useTicks(t.id);
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
@@ -124,7 +150,6 @@ function Card() {
   const spent = tracked / MINUTE;
   const left = t.estimate ? t.estimate - spent : 0;
   const pace = !t.estimate ? 'No estimate' : !tracked ? `${t.estimate} min estimate` : left >= 0 ? `${Math.ceil(left)} of ${t.estimate} min left` : `${Math.ceil(-left)} min over the estimate`;
-  const segments = Math.min(t.estimate ?? 0, 60);
 
   const finish = async (options: Parameters<typeof act>[1] = {}) => {
     const r = await act('done', { notes, artifact, ...(follow ? { follow } : {}), ...options }, t.id);
@@ -155,69 +180,74 @@ function Card() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const run = () => { setPanel(null); void act(t.running ? 'pause' : 'start', {}, t.id); };
+  const extra = (text: string) => <span className="wide-only">{text}</span>;
   return (
-    <article className={`card ${t.running ? 'running' : ''}`} aria-labelledby="current-title">
-      <div className="card-top"><span className="place"><Dot area={t.area} />{place(t.area, t.category)}</span><span className="muted">{t.reason}</span></div>
-      <div className="head-text">
-        <h1 id="current-title">{t.title}</h1>
-        {t.description && <p className="lead">{t.description}</p>}
-        {t.relevance && <p className="muted">{t.relevance}</p>}
-        {t.scenario && t.scenario.cards > 1 && (
-          <p className="muted">{t.scenario.title}, {t.partTitle ? `part ${t.partIndex}: ${t.partTitle}` : `card ${t.scenario.done + 1} of ${t.scenario.cards}`}. {t.scenario.remainingMinutes} min remaining.</p>
-        )}
-        {t.review && <p className="muted">Reviewing “{t.review.source}”, {t.review.passed} of {t.review.rounds} rounds passed.</p>}
-        {t.dueAt && <p className="muted">Due {formatWhen(t.dueAt, f.zone)}</p>}
-        {t.sourceUrl && safeLink(t.sourceUrl) && <p><a href={safeLink(t.sourceUrl)!} target="_blank" rel="noreferrer noopener">Open the article</a></p>}
-      </div>
-
-      <div>
-        <div className="card-top"><span className="clock" role="timer" aria-label="Time tracked">{clock(tracked)}</span><span className="muted">{pace}</span></div>
-        {segments > 0 && <div className="ticks" aria-hidden="true">{Array.from({ length: segments }, (_, i) => <span key={i} className={i < spent * (segments / t.estimate!) ? 'on' : ''} />)}</div>}
-      </div>
-
+    <article className={`card a-${hue(t.area)} ${t.running ? 'running' : ''} ${panel ? 'open' : ''}`} aria-labelledby="current-title">
       {f.urgent && <p className="banner warn">Urgent: “{f.urgent.title}”. {f.urgent.reason} <button className="link" onClick={() => void act('choose', { confirm: true }, f.urgent!.id)}>Switch now</button></p>}
       {t.interruption && (
         <p className="banner warn">FocusQueue was closed or asleep from {formatWhen(t.interruption.from, f.zone)} to {formatWhen(t.interruption.to, f.zone)}. Count that time?{' '}
           <button className="link" onClick={() => void act('resolve_gap', { count: true })}>Count it</button> <button className="link" onClick={() => void act('resolve_gap', { count: false })}>Leave it out</button></p>
       )}
+      <div className="card-in">
+        <div className="card-text">
+          <div className="card-head">
+            <div className="card-top"><span className="place">{place(t.area, t.category)}</span><span>{t.reason}</span>{t.dueAt && !/due/i.test(t.reason ?? '') && <span>Due {formatWhen(t.dueAt, f.zone, f.now)}</span>}</div>
+            <h1 id="current-title">{t.title}</h1>
+            {t.description && <p className="lead">{t.description}</p>}
+            {!panel && <>
+              {t.relevance && <p className="muted">{t.relevance}</p>}
+              {t.scenario && t.scenario.cards > 1 && (
+                <p className="muted">{t.scenario.title}, {t.partTitle ? `part ${t.partIndex}: ${t.partTitle}` : `card ${t.scenario.done + 1} of ${t.scenario.cards}`}. {t.scenario.remainingMinutes} min remaining.</p>
+              )}
+              {t.review && <p className="muted">Reviewing “{t.review.source}”, {t.review.passed} of {t.review.rounds} rounds passed.</p>}
+            </>}
+            {t.sourceUrl && safeLink(t.sourceUrl) && <p><a href={safeLink(t.sourceUrl)!} target="_blank" rel="noreferrer noopener">Open the article</a></p>}
+          </div>
 
-      {(t.doneWhen || t.checklist.length > 0 || t.kind === 'review') && <div className="two">
-        {t.doneWhen && <div><h2>Done when</h2><p className="muted">{t.doneWhen}</p></div>}
-        {t.checklist.length > 0 && <div>{t.checklist.map((s, n) => <label key={n} className={`step ${ticked.includes(n) ? 'ticked' : ''}`}><input type="checkbox" checked={ticked.includes(n)} onChange={() => tick(n)} />{s}</label>)}</div>}
-        {t.kind === 'review' && <div className="stackish">
-          {revealed ? <><h2>Your earlier notes</h2><p className="muted pre">{t.review?.sourceNotes || 'You saved no notes on the original.'}</p>{t.review?.sourceArtifact && <LinkOrText value={t.review.sourceArtifact} />}</>
-            : <><button onClick={() => setRevealed(true)}>Reveal my earlier notes</button><span className="muted">Try it from memory first.</span></>}
-        </div>}
-      </div>}
-      {t.scenario?.earlier.map((e) => (
-        <details key={e.title} open><summary>From “{e.title}”</summary><p className="pre muted">{e.notes}</p>{e.artifact && <p><LinkOrText value={e.artifact} /></p>}</details>
-      ))}
+          {!panel && t.checklist.length > 0 && <div>{t.checklist.map((s, n) => <label key={n} className={`step ${ticked.includes(n) ? 'ticked' : ''}`}><input type="checkbox" checked={ticked.includes(n)} onChange={() => tick(n)} />{s}</label>)}</div>}
+          {t.kind === 'review' && (revealed
+            ? <div className="old"><p className="pre">{t.review?.sourceNotes || 'You saved no notes on the original.'}</p>{t.review?.sourceArtifact && <LinkOrText value={t.review.sourceArtifact} />}</div>
+            : <p><button className="link" onClick={() => setRevealed(true)}>Reveal my earlier notes</button> <span className="muted">Try it from memory first.</span></p>)}
+          {!panel && t.scenario?.earlier.map((e) => (
+            <details key={e.title} open><summary>From “{e.title}”</summary><p className="pre muted">{e.notes}</p>{e.artifact && <p><LinkOrText value={e.artifact} /></p>}</details>
+          ))}
+          {!panel && t.doneWhen && <p className="done-when"><strong>Done when</strong> {t.doneWhen}</p>}
 
-      <div className="actions">
-        <button className="primary big" disabled={busy} onClick={() => { setPanel(null); void act(t.running ? 'pause' : 'start', {}, t.id); }}>{t.running ? 'Pause' : tracked ? 'Resume' : 'Start'}</button>
-        {t.kind !== 'review' ? <button className="lime big" disabled={busy} onClick={() => void finish()}>Done</button> : <>
-          <button className="lime big" disabled={busy} onClick={() => void finish({ outcome: 'recalled' })}>Recalled it alone</button>
-          <button className="big" disabled={busy} onClick={() => void finish({ outcome: 'helped' })}>Needed help</button>
-          <button className="big" disabled={busy} onClick={() => void finish({ outcome: 'failed' })}>Could not recall</button>
-        </>}
-        <div className="push">
-          {t.kind === 'followup' && <button className="quiet" aria-expanded={panel === 'waiting'} onClick={() => toggle('waiting')}>Still waiting</button>}
-          <button className="quiet" aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Later</button>
-          <button className="quiet" aria-expanded={panel === 'blocked'} onClick={() => toggle('blocked')}>Blocked</button>
-          <button className="quiet" disabled={busy} onClick={() => void act('skip', {}, t.id)}>Skip once</button>
-          <a className="button quiet" href="#/queue">Choose another</a>
+          {panel && <div onKeyDown={(e) => { if (e.key === 'Escape') { saveNotes(); setPanel(null); } }}>
+            {panel === 'later' && <Later />}
+            {panel === 'blocked' && <Blocked />}
+            {panel === 'waiting' && <Waiting finish={(date) => void finish({ outcome: 'waiting', date })} />}
+            {panel === 'notes' && <div className="tray tall">
+              {t.kind === 'task' && <div className="row"><span>When you finish</span><FollowSelect chips value={follow ?? t.follow} onChange={setFollow} /></div>}
+              <Field label="Notes"><textarea autoFocus rows={2} placeholder="Saved with this task" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} /></Field>
+              {t.kind === 'task' && <Field label="Link to a diagram or file"><input value={artifact} onChange={(e) => setArtifact(e.target.value)} onBlur={saveNotes} /></Field>}
+            </div>}
+          </div>}
         </div>
-      </div>
-      <div className={panel ? '' : 'sr-only'} onKeyDown={(e) => { if (e.key === 'Escape') setPanel(null); }}>
-        {panel === 'later' && <Later />}
-        {panel === 'blocked' && <Blocked />}
-        {panel === 'waiting' && <Waiting finish={(date) => void finish({ outcome: 'waiting', date })} />}
+        <Dial spent={spent} estimate={t.estimate} time={clock(tracked)} pace={pace} />
       </div>
 
-      <div className="after">
-        {t.kind === 'task' && <div className="row"><strong>After completion</strong><FollowSelect chips value={follow ?? t.follow} onChange={setFollow} /></div>}
-        <Field label="Notes"><textarea rows={2} placeholder="Saved with this task" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} /></Field>
-        {t.kind === 'task' && <details open={!!t.artifact}><summary>Link a diagram or file</summary><input aria-label="Link to a diagram or file" value={artifact} onChange={(e) => setArtifact(e.target.value)} onBlur={saveNotes} /></details>}
+      <div className="card-act">
+        <div className="actions">
+          {t.kind !== 'review' ? <>
+            <button className={`big ${t.running ? '' : 'accent'}`} disabled={busy} onClick={run}>{t.running ? 'Pause' : tracked ? 'Resume' : 'Start'}</button>
+            <button className={`big ${t.running ? 'accent' : ''}`} disabled={busy} onClick={() => void finish()}>Done</button>
+          </> : <>
+            <button className="big accent" disabled={busy} onClick={() => void finish({ outcome: 'recalled' })}>Recalled it alone</button>
+            <button className="big" disabled={busy} onClick={() => void finish({ outcome: 'helped' })}>Needed help</button>
+            <button className="big" disabled={busy} onClick={() => void finish({ outcome: 'failed' })}>Could not recall</button>
+          </>}
+        </div>
+        <div className="quiets">
+          {t.kind === 'review' && <button disabled={busy} onClick={run}>{t.running ? 'Pause' : tracked ? 'Resume' : 'Start'}{extra(' timer')}</button>}
+          {t.kind === 'followup' && <button aria-expanded={panel === 'waiting'} onClick={() => toggle('waiting')}>Still waiting</button>}
+          <button aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Later</button>
+          <button aria-expanded={panel === 'blocked'} onClick={() => toggle('blocked')}>Blocked</button>
+          <button disabled={busy} onClick={() => void act('skip', {}, t.id)}>Skip{extra(' once')}</button>
+          <a className="button" href="#/queue">Switch{extra(' task')}</a>
+          <button aria-expanded={panel === 'notes'} onClick={() => toggle('notes')}>Notes{t.kind === 'task' && extra(' and follow-up')}</button>
+        </div>
       </div>
       <span className="sr-only">Shortcuts: S start or pause, D done, L later, B blocked, N skip, slash to add a task.</span>
     </article>
@@ -230,9 +260,9 @@ function Later() {
   const go = (options: object) => void act('later', options, f.current!.id);
   return (
     <form className="tray" onSubmit={(e) => { e.preventDefault(); if (until) go({ until }); }}>
-      <strong>Bring it back</strong>
-      <button type="button" autoFocus onClick={() => go({ preset: '15m' })}>In 15 minutes</button><button type="button" onClick={() => go({ preset: '1h' })}>In an hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow morning</button>
-      <label className="inline">or at <DateTime zone={f.zone} value={until} onChange={setUntil} /></label>{until && <button className="lime">Set</button>}
+      <span className="lead-in">Bring it back in</span>
+      <button type="button" autoFocus onClick={() => go({ preset: '15m' })}>15 minutes</button><button type="button" onClick={() => go({ preset: '1h' })}>1 hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow morning</button>
+      <label className="inline">or at <DateTime zone={f.zone} value={until} onChange={setUntil} /></label>{until && <button className="primary">Set</button>}
     </form>
   );
 }
@@ -248,7 +278,7 @@ function Blocked() {
       <label className="field wide"><span>What is it waiting on?</span><input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Schema sign-off from the platform team" /></label>
       {open.length > 0 && <label className="field wide"><span>Or a task that comes first</span>
         <select value={prerequisiteId} onChange={(e) => setPrerequisite(e.target.value)}><option value="">None</option>{open.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select></label>}
-      <button className="lime" disabled={!reason.trim() && !prerequisiteId}>Set aside as blocked</button>
+      <button className="primary" disabled={!reason.trim() && !prerequisiteId}>Set aside</button>
     </form>
   );
 }
@@ -259,7 +289,7 @@ function Waiting({ finish }: { finish: (date: string) => void }) {
   const [date, setDate] = useState(addDays(today, 3));
   return (
     <form className="tray" onSubmit={(e) => { e.preventDefault(); finish(date); }}>
-      <Field label="Check again on"><input type="date" autoFocus required min={addDays(today, 1)} value={date} onChange={(e) => setDate(e.target.value)} /></Field><button className="lime">Set date</button>
+      <Field label="Check again on"><input type="date" autoFocus required min={addDays(today, 1)} value={date} onChange={(e) => setDate(e.target.value)} /></Field><button className="primary">Set date</button>
     </form>
   );
 }
@@ -279,7 +309,7 @@ function Idle() {
   };
   const c = content[f.state]!;
   return (
-    <section className="card idle">
+    <section className="card idle a-grey">
       <h1>{c.title}</h1><p className="lead">{c.text}</p>
       <div className="actions">
         {c.action && <button className="primary big" onClick={c.action.run}>{c.action.label}</button>}
