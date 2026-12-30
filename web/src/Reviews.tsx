@@ -81,7 +81,7 @@ function Record({ r, onClose }: { r: Review; onClose: () => void }) {
       <p className="lead">{r.prompt ?? 'What happened?'}</p>
       {r.mode === 'one' ? <button className="primary" onClick={() => void save('')}>Open this follow-up</button> : <>
         <Field label="Your answer (optional)"><textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        {revealed ? <p className="pre reveal">{r.sourceNotes || 'You saved no notes on the original.'}</p> : <button className="link" onClick={() => setRevealed(true)}>Reveal notes</button>}
+        {revealed ? <p className="old pre">{r.sourceNotes || 'You saved no notes on the original.'}</p> : <button className="link" onClick={() => setRevealed(true)}>Reveal notes</button>}
         <div className="actions"><button className="primary" onClick={() => void save('recalled')}>Recalled it alone</button><button onClick={() => void save('helped')}>Needed help</button><button onClick={() => void save('failed')}>Could not recall</button></div>
       </>}
     </Dialog>

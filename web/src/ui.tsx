@@ -20,13 +20,13 @@ export const Context = createContext<AppContext>(null as never);
 export const useApp = () => useContext(Context);
 
 export const PRIORITY_LABEL: Record<Priority, string> = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' };
-const HUES = ['rose', 'olive', 'teal', 'blue', 'amber', 'purple'];
-const hue = (area: string) => {
-  const known = ([[/^inbox/i, 'grey'], [/^(prof|work|job)/i, 'blue'], [/^(pers|health|home)/i, 'amber'], [/interview/i, 'purple'], [/read|learn/i, 'teal']] as const).find(([re]) => re.test(area));
+const HUES = ['olive', 'purple', 'rose', 'teal', 'blue', 'amber'];
+export const hue = (area: string) => {
+  const known = ([[/^inbox/i, 'grey'], [/^(prof|work|job)/i, 'blue'], [/^(pers|health|home)/i, 'amber'], [/interview/i, 'teal'], [/read|learn/i, 'rose']] as const).find(([re]) => re.test(area));
   return known ? known[1] : HUES[[...area].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 997, 0) % HUES.length]!;
 };
 /** A color per area. The area is always written beside it, so the color only repeats it. */
-export const Dot = ({ area }: { area: string }) => <span aria-hidden="true" className={`dot d-${hue(area)}`} />;
+export const Dot = ({ area }: { area: string }) => <span aria-hidden="true" className={`dot a-${hue(area)}`} />;
 
 export function formatWhen(ms: number, zone: string, now = Date.now()): string {
   const day = localDate(ms, zone);
