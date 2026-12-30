@@ -4,7 +4,7 @@
  */
 import { AppError, Ctx, json, type Follow } from './context.ts';
 import type { Row } from './db.ts';
-import { rank, readFocus, STALE_AFTER, type Focus, type Ranking, type Scope } from './selection.ts';
+import { rank, readFocus, STALE_AFTER, type DayPlan, type Focus, type Ranking, type Scope } from './selection.ts';
 import { recordAttempt, removeTask, resolveFollow, reverseAttempt, scheduleAfterCompletion, suspendChain, moveFollowUp, type Outcome, type Scheduled } from './reviews.ts';
 import { reconcileRoutines } from './routines.ts';
 import { addDependency, categories, getTask, viewTask } from './tasks.ts';
@@ -197,6 +197,7 @@ export function act(ctx: Ctx, cmd: Command) {
         leaveCurrent(ctx, { skipped_id: t.id });
         ctx.event(t.id, 'skipped', snapshot(ctx, t));
         advance(ctx);
+        if (readFocus(ctx).current_id) message = `“${t.title}” comes back after this one.`;
         break;
       }
       case 'blocked': {
@@ -257,6 +258,7 @@ export function act(ctx: Ctx, cmd: Command) {
         advance(ctx, true);
         break;
       case 'scope': {
+        if (o.scope?.day && !f.day?.taskIds) throw new AppError(422, 'no_day_plan', 'There is no plan for today yet');
         const next: Focus = {
           ...f, scope: o.scope ?? f.scope, selection: null,
           max_minutes: o.maxMinutes === undefined ? f.max_minutes : o.maxMinutes,
@@ -324,6 +326,69 @@ function applyScope(ctx: Ctx, f: Focus, next: Focus, choice: ActionOptions['curr
     }
   }
   setFocus(ctx, row);
+}
+
+/** Shows only what was picked for today. Work that opens later today comes along by itself. */
+export function startDay(ctx: Ctx, p: { taskIds: number[]; minutes: number; current?: 'keep' | 'switch'; commandId?: string }) {
+  return ctx.command(p.commandId, 'day:start', () => {
+    const picks = [...new Set(p.taskIds)].map((id) => getTask(ctx, id));
+    if (!picks.length) throw new AppError(422, 'empty_plan', 'Pick at least one task');
+    if (picks.some((t) => t.status !== 'open' || t.shelved)) throw new AppError(409, 'stale_plan', 'Some of these tasks changed. Look over the plan again.');
+    const f = readFocus(ctx);
+    const todayEnd = endOfDay(ctx.today(), ctx.zone);
+    const later = rank(ctx, { ...f, current_id: null, scope: {}, selection: null }).excluded.filter((e) => e.group === 'waiting' && e.until! <= todayEnd).map((e) => e.task.id as number);
+    const day: DayPlan = { date: ctx.today(), minutes: p.minutes, taskIds: [...new Set([...picks.map((t) => t.id as number), ...later])] };
+    ctx.setValue('dayPlan', day);
+    const next: Focus = { ...f, day, scope: { day: true }, selection: null, max_minutes: null };
+    // A card that is only showing gives way. A running timer is asked about first.
+    applyScope(ctx, f, next, p.current ?? (openSession(ctx) ? undefined : 'switch'));
+    setFocus(ctx, { suspended: 0, skipped_id: null });
+    advance(ctx);
+    return { count: picks.length };
+  });
+}
+
+/** Remembers that today's plan was turned down, so it is not offered again. */
+export function skipDay(ctx: Ctx, commandId?: string) {
+  return ctx.command(commandId, 'day:skip', () => {
+    const f = readFocus(ctx);
+    ctx.setValue('dayPlan', { date: ctx.today(), minutes: null, taskIds: null } satisfies DayPlan);
+    setFocus(ctx, { suspended: 0, ...(f.scope.day ? { scope: '{}' } : {}) });
+    advance(ctx);
+    return {};
+  });
+}
+
+/** Adds to today's plan, with anything the task still needs. */
+export function addToDay(ctx: Ctx, taskIds: number[], commandId?: string) {
+  return ctx.command(commandId, 'day:add', () => {
+    const day = readFocus(ctx).day;
+    if (!day?.taskIds) throw new AppError(422, 'no_day_plan', 'There is no plan for today yet');
+    const rows = taskIds.map((id) => getTask(ctx, id));
+    place(ctx, moveSet(ctx, rows.filter((t) => t.shelved), 'queue').rows, 'queue');
+    const ids = new Set(day.taskIds);
+    const stack = rows.filter((t) => t.status === 'open').map((t) => t.id as number);
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (ids.has(id)) continue;
+      ids.add(id);
+      stack.push(...ctx.db.all("SELECT p.id FROM dependency d JOIN task p ON p.id = d.prereq_id WHERE d.task_id = ? AND p.status = 'open'", id).map((r) => r.id));
+    }
+    ctx.setValue('dayPlan', { ...day, taskIds: [...ids] });
+    setFocus(ctx, {});
+    advance(ctx);
+    return { count: ids.size - day.taskIds.length };
+  });
+}
+
+/** While a plan is on, a new task joins it only when it is urgent or belongs to today. Says whether it was left out. */
+export function joinDay(ctx: Ctx, t: Row): boolean {
+  const f = readFocus(ctx);
+  if (!f.scope.day || f.day!.taskIds!.includes(t.id)) return false;
+  const todayEnd = endOfDay(ctx.today(), ctx.zone);
+  const today = t.priority === 'urgent' || (t.due_at !== null && t.due_at <= todayEnd) || (t.available_at !== null && t.available_at > ctx.now() && t.available_at <= todayEnd);
+  if (today) ctx.setValue('dayPlan', { ...f.day, taskIds: [...f.day!.taskIds!, t.id] });
+  return !today;
 }
 
 /** "Focus on selection": a temporary subset with one current card. */
@@ -433,18 +498,20 @@ export function viewFocus(ctx: Ctx) {
   const group = (g: string) => excluded.filter((e) => e.group === g);
   const release = group('waiting').sort((a, b) => a.until! - b.until!)[0];
 
+  const now = ctx.now();
+  const todayEnd = endOfDay(ctx.today(), settings.zone);
   let state: string;
   if (f.current_id) state = 'working';
   else if (f.suspended) state = 'suspended';
   else if (eligible.length) state = 'manual';
   else if (group('skipped').length) state = 'skipped';
   else if (f.selection && !excluded.some((e) => f.selection!.includes(e.task.id))) state = 'selection_done';
+  else if (f.scope.day && !group('blocked').length && !(release?.task.snooze_until > now && release!.until! <= todayEnd)) state = 'plan_done';
   else if (release) state = 'waiting';
   else if (group('blocked').length) state = 'blocked';
   else if (group('filtered').length + group('unestimated').length) state = 'filtered';
   else state = 'all_done';
 
-  const now = ctx.now();
   const hidden = [...group('filtered'), ...group('unestimated'), ...group('shelved')]
     .filter((e) => !e.task.soft_due && e.task.due_at && e.task.due_at <= now + 2 * HOUR)
     .map((e) => ({ id: e.task.id, title: e.task.title, dueAt: e.task.due_at, overdue: e.task.due_at < now, shelved: e.group === 'shelved' }));
@@ -483,7 +550,7 @@ export function viewFocus(ctx: Ctx) {
     }
   }
   const pin = f.pin_id ? ctx.db.get('SELECT id, title FROM task WHERE id = ?', f.pin_id) : null;
-  const scopeName = f.scope.goalId ? ctx.db.get('SELECT title FROM goal WHERE id = ?', f.scope.goalId)?.title
+  const scopeName = f.scope.day ? 'Today’s plan' : f.scope.goalId ? ctx.db.get('SELECT title FROM goal WHERE id = ?', f.scope.goalId)?.title
     : f.scope.categoryId ? cats.find((c) => c.id === f.scope.categoryId)?.path
       : f.scope.areaId ? cats.find((c) => c.areaId === f.scope.areaId)?.area : null;
   const selected = f.selection ? ctx.db.all(`SELECT id, estimate FROM task WHERE status = 'open' AND id IN (${f.selection.map(Number).join(',') || 'NULL'})`) : [];
@@ -491,6 +558,12 @@ export function viewFocus(ctx: Ctx) {
     revision: f.revision, state, current, urgent, notice: f.notice, zone: settings.zone, now, setupDone: settings.setupDone,
     next: pin ?? (eligible[0] ? { id: eligible[0].task.id, title: eligible[0].task.title } : null), pin,
     scope: { ...f.scope, name: scopeName ?? null, maxMinutes: f.max_minutes, showUnestimated: !!f.show_unestimated },
+    day: {
+      date: ctx.today(), planned: !!f.day?.taskIds,
+      // Offered once, before the day is under way: nothing chosen or skipped yet, no timer running, and something to plan.
+      offer: !f.day && settings.setupDone && !openSession(ctx) && (f.current_id !== null || eligible.length > 0)
+        && !ctx.db.get("SELECT 1 FROM event WHERE action = 'end_day' AND local_date = ?", ctx.today()),
+    },
     selection: f.selection && { total: f.selection.length, remaining: selected.length, minutes: selected.reduce((n, t) => n + (t.estimate ?? 0), 0) },
     counts: {
       eligible: eligible.length, waiting: group('waiting').length, blocked: group('blocked').length,

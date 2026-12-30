@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type DailyView, type DayView, type Follow, type Interview, type QueueView, type State } from './api.ts';
 import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, hue, LinkOrText, place, safeLink, useApp } from './ui.tsx';
-import { moveTopics } from './move.ts';
+import { addToday, moveTopics } from './move.ts';
 import { addDays, localDate, localTime, MINUTE } from '../../server/time.ts';
 
 export function Focus() {
@@ -29,8 +29,8 @@ export function HiddenDeadlines() {
     );
   }
   return (
-    <p className="banner warn">Hidden by this filter: “{first.title}” {first.overdue ? 'is overdue' : `is due at ${formatWhen(first.dueAt, f.zone)}`}
-      {f.hiddenDeadlines.length > 1 && `, and ${f.hiddenDeadlines.length - 1} more`}. <button className="link" onClick={() => void act('scope', { scope: {}, maxMinutes: null })}>Show everything</button></p>
+    <p className="banner warn">{f.scope.day ? 'Not in today’s plan' : 'Hidden by this filter'}: “{first.title}” {first.overdue ? 'is overdue' : `is due at ${formatWhen(first.dueAt, f.zone)}`}
+      {f.hiddenDeadlines.length > 1 && `, and ${f.hiddenDeadlines.length - 1} more`}. {f.scope.day && !f.scope.maxMinutes ? <button className="link" onClick={() => void addToday(app, first.id, first.title)}>Add it to today</button> : <button className="link" onClick={() => void act('scope', { scope: {}, maxMinutes: null })}>Show everything</button>}</p>
   );
 }
 
@@ -85,7 +85,8 @@ function Scope() {
   if (f.selection) {
     return <p className="scope">Your selection: {f.selection.remaining} of {f.selection.total} left, {f.selection.minutes} min <button className="link" onClick={() => void act('clear_selection')}>Return to full queue</button></p>;
   }
-  if (!f.scope.name && !f.scope.maxMinutes) return null;
+  // Today's plan is the normal state of a planned day, so it needs no reminder.
+  if (!(f.scope.name && !f.scope.day) && !f.scope.maxMinutes) return null;
   return <p className="scope">Showing {[f.scope.name?.replace('/', ' / '), f.scope.maxMinutes && `up to ${f.scope.maxMinutes} min`].filter(Boolean).join(', ')} <button className="link" onClick={() => void act('scope', { scope: {}, maxMinutes: null })}>Show everything</button></p>;
 }
 
@@ -180,7 +181,7 @@ function Card() {
       else if (k === 'd' && t.kind === 'task') void finish();
       else if (k === 'l') setPanel('later');
       else if (k === 'b') setPanel('blocked');
-      else if (k === 'n') void act('skip', {}, t.id);
+      else if (k === 'n') void skipOnce(app);
       else return;
       e.preventDefault();
     };
@@ -250,16 +251,22 @@ function Card() {
         <div className="quiets">
           {t.kind === 'review' && <button disabled={busy} onClick={run}>{t.running ? 'Pause' : tracked ? 'Resume' : 'Start'}{extra(' timer')}</button>}
           {t.kind === 'followup' && <button aria-expanded={panel === 'waiting'} onClick={() => toggle('waiting')}>Still waiting</button>}
-          <button aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Later</button>
+          <button aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Not now</button>
           <button aria-expanded={panel === 'blocked'} onClick={() => toggle('blocked')}>Blocked</button>
-          <button disabled={busy} onClick={() => void act('skip', {}, t.id)}>Skip{extra(' once')}</button>
           <a className="button" href="#/queue">Switch{extra(' task')}</a>
           <button aria-expanded={panel === 'notes'} onClick={() => toggle('notes')}>Notes{t.kind === 'task' && extra(' and follow-up')}</button>
         </div>
       </div>
-      <span className="sr-only">Shortcuts: S start or pause, D done, L later, B blocked, N skip, slash to add a task.</span>
+      <span className="sr-only">Shortcuts: S start or pause, D done, L not now, B blocked, N after the next task, slash to add a task.</span>
     </article>
   );
+}
+
+/** Steps past this card once. With nothing else ready, that would only leave an empty screen. */
+async function skipOnce(app: ReturnType<typeof useApp>) {
+  const { focus: f } = app.state;
+  if (!f.next) return app.toast({ text: 'Nothing else is ready. Pick a time instead and it will come back then.' });
+  await app.act('skip', {}, f.current!.id);
 }
 
 function Later() {
@@ -270,8 +277,8 @@ function Later() {
   const go = (options: object) => void act('later', options, t.id);
   return (
     <form className="tray" onSubmit={(e) => { e.preventDefault(); if (until) go({ until }); }}>
-      <span className="lead-in">Bring it back in</span>
-      <button type="button" autoFocus onClick={() => go({ preset: '15m' })}>15 minutes</button><button type="button" onClick={() => go({ preset: '1h' })}>1 hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow morning</button>
+      <span className="lead-in">Bring it back</span>
+      <button type="button" autoFocus onClick={() => void skipOnce(app)}>After the next task</button><button type="button" onClick={() => go({ preset: '15m' })}>In 15 min</button><button type="button" onClick={() => go({ preset: '1h' })}>In 1 hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow</button>
       <label className="inline">or at <DateTime zone={f.zone} value={until} onChange={setUntil} /></label>{until && <button className="primary">Set</button>}
       {t.kind === 'task' && !t.routineId && <button type="button" onClick={() => void moveTopics(app, [t.id], 'category', t.scenario?.title ?? t.title)}>Put back in {t.category}</button>}
     </form>
@@ -316,6 +323,11 @@ function Idle() {
     waiting: { title: `Clear until ${at}`, text: `“${f.nextRelease?.title}” appears then. Nothing is ready before that.` },
     blocked: { title: 'Everything left is blocked', text: f.blocked.map((b) => `${b.title}: ${b.reason}`).join(' · ') },
     filtered: { title: 'Nothing matches this filter', text: `${f.counts.filtered} open tasks are hidden${f.scope.name ? ` outside ${f.scope.name.replace('/', ' / ')}` : ''}.`, action: { label: 'Show everything', run: () => void act('scope', { scope: {}, maxMinutes: null }) } },
+    plan_done: {
+      title: 'Today’s plan is done',
+      text: `${f.nextRelease && localDate(f.nextRelease.at, f.zone) === f.day.date ? `“${f.nextRelease.title}” is still to come at ${formatWhen(f.nextRelease.at, f.zone, f.now)}. ` : ''}Stop here, or pull something else from the queue.`,
+      action: { label: 'Show everything', run: () => void act('scope', { scope: {}, maxMinutes: null }) },
+    },
     all_done: {
       title: today.completed ? 'All done' : 'Nothing queued yet',
       text: `${today.completed ? `${today.completed} completed today. ` : ''}${f.counts.shelved ? `${f.counts.shelved} ${f.counts.shelved === 1 ? 'topic is' : 'topics are'} waiting in your categories.` : today.completed ? '' : 'Add a task, a topic or a goal below.'}`,
@@ -328,6 +340,8 @@ function Idle() {
       <h1>{c.title}</h1><p className="lead">{c.text}</p>
       <div className="actions">
         {c.action && <button className="primary big" onClick={c.action.run}>{c.action.label}</button>}
+        {f.state === 'plan_done' && <button className="big" onClick={() => void act('end_day')}>End day</button>}
+        {f.scope.day && (f.state === 'blocked' || f.state === 'waiting') && <button className="primary big" onClick={() => void act('scope', { scope: {}, maxMinutes: null })}>Show everything</button>}
         {f.state === 'selection_done' && <button onClick={() => void act('end_day')}>End session</button>}
         {(f.state === 'blocked' || f.state === 'waiting') && <a className="button" href="#/queue">Open the queue</a>}
       </div>

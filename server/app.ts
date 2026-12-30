@@ -7,8 +7,9 @@ import { claudePlanner, planPayload, planWithClaude, suggestRecall, type Planner
 import { dailyBackup, listBackups, manualBackup, restoreByName } from './backup.ts';
 import { applyCommand, capture, preview } from './capture.ts';
 import { AppError, Ctx, PRIORITIES, type Settings } from './context.ts';
+import { viewDayPlan } from './dayplan.ts';
 import { crunchPlan, defineTarget, reconcileDaily, viewDaily } from './daily.ts';
-import { act, focusSelection, heartbeat, moveTasks, reconcile, undoAdd, viewFocus, viewQueue } from './focus.ts';
+import { act, addToDay, focusSelection, heartbeat, moveTasks, reconcile, skipDay, startDay, undoAdd, viewFocus, viewQueue } from './focus.ts';
 import { range, toCsv, toMarkdown, viewDay } from './history.ts';
 import { listInterviews, saveInterview } from './interviews.ts';
 import { acceptPlan, addTopicCategories, autoKeys, catalogPlan, discardPlan, extendGoal, getCapture, listPlans, saveDraft, viewPlan } from './plans.ts';
@@ -35,7 +36,7 @@ const follow = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('one'), days: z.number().int().min(1).max(730) }),
   z.object({ mode: z.literal('series'), gaps: z.array(z.number().int().min(1).max(730)).min(1).max(12) }),
 ]);
-const scope = z.object({ areaId: id.optional(), categoryId: id.optional(), goalId: id.optional() });
+const scope = z.object({ areaId: id.optional(), categoryId: id.optional(), goalId: id.optional(), day: z.boolean().optional() });
 const currentChoice = z.enum(['keep', 'switch']).optional();
 const openTasks = z.union([id, z.literal('pause')]).optional();
 
@@ -155,6 +156,13 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
     return { ...result, ...state() };
   });
   app.post('/api/focus/selection', (req) => ({ ...focusSelection(ctx, parse(Body.selection, req.body)), ...state() }));
+  app.get('/api/day-plan', () => { reconcile(ctx); return viewDayPlan(ctx); });
+  app.post('/api/day-plan', (req) => ({ ...startDay(ctx, parse(z.object({ taskIds: z.array(id).min(1).max(500), minutes, current: currentChoice, commandId: command }), req.body)), ...state() }));
+  app.post('/api/day-plan/skip', (req) => ({ ...skipDay(ctx, parse(z.object({ commandId: command }), req.body).commandId), ...state() }));
+  app.post('/api/day-plan/add', (req) => {
+    const b = parse(z.object({ taskIds: z.array(id).min(1).max(500), commandId: command }), req.body);
+    return { ...addToDay(ctx, b.taskIds, b.commandId), ...state() };
+  });
   app.get('/api/queue', (req) => viewQueue(ctx, parse(z.object({
     goalId: id.optional(), categoryId: id.optional(), tag: str(60).optional(), maxMinutes: z.coerce.number().int().positive().optional(), kind: z.enum(['task', 'review', 'followup']).optional(),
   }), req.query)));

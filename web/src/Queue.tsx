@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Priority, type QueueView } from './api.ts';
 import { startSelection } from './Capture.tsx';
-import { moveTopics } from './move.ts';
+import { addToday, moveTopics } from './move.ts';
 import { HiddenDeadlines } from './Focus.tsx';
 import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatWhen, PRIORITY_LABEL, PrioritySelect, useApp } from './ui.tsx';
+import { endOfDay } from '../../server/time.ts';
 
 type Task = QueueView['eligible'][number] | QueueView['excluded'][number];
 const GROUPS: Record<string, string> = {
@@ -37,6 +38,8 @@ export function Queue() {
     await app.refresh();
     void load();
   };
+  const dayEnd = endOfDay(focus.day.date, focus.zone);
+  const opens = (t: Task) => Math.max(t.availableAt ?? 0, t.snoozeUntil ?? 0);
   const parked = q.excluded.filter((t) => t.group === 'waiting' || t.group === 'blocked');
   const filtering = Object.values(filter).some(Boolean);
   const set = (k: keyof typeof filter) => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value });
@@ -90,8 +93,9 @@ export function Queue() {
         const items = q.excluded.filter((t) => t.group === g);
         return items.length > 0 && (
           <details key={g}>
-            <summary>{title} ({items.length})</summary>
-            <ul className="list">{items.map((t) => <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} note={t.reason} zone={focus.zone} />)}</ul>
+            <summary>{g === 'filtered' && focus.scope.day ? 'Not in today’s plan' : title} ({items.length})</summary>
+            <ul className="list">{items.map((t) => <Row key={t.id} t={t} picked={picked.includes(t.id)} toggle={toggle} edit={setEditing} note={g === 'filtered' && focus.scope.day ? (opens(t) > dayEnd ? `Opens ${formatWhen(opens(t), focus.zone, focus.now)}` : '') : t.reason} zone={focus.zone}>
+              {g === 'filtered' && focus.scope.day && opens(t) <= dayEnd && <button onClick={() => void addToday(app, t.id, t.title)} aria-label={`Add to today: ${t.title}`}>Add to today</button>}</Row>)}</ul>
           </details>
         );
       })}
@@ -122,9 +126,10 @@ function Row({ t, number, picked, toggle, edit, note, priority, children, zone }
 function FocusScope() {
   const { state: { focus: f }, catalog, act } = useApp();
   const narrow = f.scope.goalId ? `g${f.scope.goalId}` : f.scope.categoryId ? `c${f.scope.categoryId}` : '';
-  const all = !f.selection && !narrow && !f.scope.areaId;
+  const all = !f.selection && !narrow && !f.scope.areaId && !f.scope.day;
   return (
     <div className="inline" role="group" aria-label="Focus only on">
+      {f.day.planned && <button className="chip" aria-pressed={!f.selection && !!f.scope.day} onClick={() => void act('scope', { scope: { day: true } })}>Today’s plan</button>}
       <button className="chip" aria-pressed={all} onClick={() => void act('scope', { scope: {} })}>Everything</button>
       {f.selection && <button className="chip" aria-pressed="true" onClick={() => void act('clear_selection')}>Your selection</button>}
       {catalog.areas.filter((a) => !a.archived && a.name !== 'Inbox').map((a) => <button key={a.id} className="chip" aria-pressed={!f.selection && f.scope.areaId === a.id} onClick={() => void act('scope', { scope: { areaId: a.id } })}>{a.name}</button>)}
@@ -153,7 +158,7 @@ function NarrowScope() {
     </label>
   );
 }
-const scopeIds = ({ areaId, categoryId, goalId }: { areaId?: number; categoryId?: number; goalId?: number }) => ({ areaId, categoryId, goalId });
+const scopeIds = ({ areaId, categoryId, goalId, day }: { areaId?: number; categoryId?: number; goalId?: number; day?: boolean }) => ({ areaId, categoryId, goalId, day });
 
 export function TaskDialog({ id, tasks = [], onClose }: { id: number; tasks?: { id: number; title: string }[]; onClose: () => void }) {
   const app = useApp();
