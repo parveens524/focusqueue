@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type DailyView, type DayView, type Follow, type Interview, type QueueView, type State } from './api.ts';
 import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, hue, LinkOrText, place, safeLink, useApp } from './ui.tsx';
+import { moveTopics } from './move.ts';
 import { addDays, localDate, localTime, MINUTE } from '../../server/time.ts';
 
 export function Focus() {
@@ -17,9 +18,16 @@ export function Focus() {
 }
 
 export function HiddenDeadlines() {
-  const { state: { focus: f }, act } = useApp();
+  const app = useApp();
+  const { state: { focus: f }, act } = app;
   const first = f.hiddenDeadlines[0];
   if (!first) return null;
+  if (first.shelved) {
+    return (
+      <p className="banner warn">Not in your queue: “{first.title}” {first.overdue ? 'is overdue' : `is due at ${formatWhen(first.dueAt, f.zone)}`}
+        {f.hiddenDeadlines.length > 1 && `, and ${f.hiddenDeadlines.length - 1} more`}. <button className="link" onClick={() => void moveTopics(app, [first.id], 'queue', first.title)}>Add it to the queue</button></p>
+    );
+  }
   return (
     <p className="banner warn">Hidden by this filter: “{first.title}” {first.overdue ? 'is overdue' : `is due at ${formatWhen(first.dueAt, f.zone)}`}
       {f.hiddenDeadlines.length > 1 && `, and ${f.hiddenDeadlines.length - 1} more`}. <button className="link" onClick={() => void act('scope', { scope: {}, maxMinutes: null })}>Show everything</button></p>
@@ -255,14 +263,17 @@ function Card() {
 }
 
 function Later() {
-  const { state: { focus: f }, act } = useApp();
+  const app = useApp();
+  const { state: { focus: f }, act } = app;
   const [until, setUntil] = useState<number | null>(null);
-  const go = (options: object) => void act('later', options, f.current!.id);
+  const t = f.current!;
+  const go = (options: object) => void act('later', options, t.id);
   return (
     <form className="tray" onSubmit={(e) => { e.preventDefault(); if (until) go({ until }); }}>
       <span className="lead-in">Bring it back in</span>
       <button type="button" autoFocus onClick={() => go({ preset: '15m' })}>15 minutes</button><button type="button" onClick={() => go({ preset: '1h' })}>1 hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow morning</button>
       <label className="inline">or at <DateTime zone={f.zone} value={until} onChange={setUntil} /></label>{until && <button className="primary">Set</button>}
+      {t.kind === 'task' && !t.routineId && <button type="button" onClick={() => void moveTopics(app, [t.id], 'category', t.scenario?.title ?? t.title)}>Put back in {t.category}</button>}
     </form>
   );
 }
@@ -305,7 +316,11 @@ function Idle() {
     waiting: { title: `Clear until ${at}`, text: `“${f.nextRelease?.title}” appears then. Nothing is ready before that.` },
     blocked: { title: 'Everything left is blocked', text: f.blocked.map((b) => `${b.title}: ${b.reason}`).join(' · ') },
     filtered: { title: 'Nothing matches this filter', text: `${f.counts.filtered} open tasks are hidden${f.scope.name ? ` outside ${f.scope.name.replace('/', ' / ')}` : ''}.`, action: { label: 'Show everything', run: () => void act('scope', { scope: {}, maxMinutes: null }) } },
-    all_done: { title: today.completed ? 'All done' : 'Nothing queued yet', text: today.completed ? `${today.completed} completed today.` : 'Add a task, a topic or a goal below.' },
+    all_done: {
+      title: today.completed ? 'All done' : 'Nothing queued yet',
+      text: `${today.completed ? `${today.completed} completed today. ` : ''}${f.counts.shelved ? `${f.counts.shelved} ${f.counts.shelved === 1 ? 'topic is' : 'topics are'} waiting in your categories.` : today.completed ? '' : 'Add a task, a topic or a goal below.'}`,
+      ...(f.counts.shelved ? { action: { label: 'Choose topics', run: () => { location.hash = '#/categories'; } } } : {}),
+    },
   };
   const c = content[f.state]!;
   return (

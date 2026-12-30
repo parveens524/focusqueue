@@ -1,12 +1,13 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * Task status is only open | done | canceled | missed. Ready, waiting and
  * blocked are derived in selection.ts; "current" is derived from the focus row.
+ * A shelved task is open but stays in its category until it is pulled into the queue.
  */
 const SCHEMA = `
 CREATE TABLE area (
@@ -66,6 +67,7 @@ CREATE TABLE task (
   notes TEXT NOT NULL DEFAULT '', artifact TEXT NOT NULL DEFAULT '', follow TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','canceled','missed')),
   revision INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, closed_at INTEGER,
+  shelved INTEGER NOT NULL DEFAULT 0 CHECK (shelved IN (0, 1)),
   UNIQUE (routine_id, scheduled_date), UNIQUE (scenario_id, part_index, card_index)
 ) STRICT;
 CREATE INDEX task_open ON task(status, category_id);
@@ -125,17 +127,24 @@ CREATE TABLE article (
 CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 `;
 
+/** Steps from each version to the next. The copy of the old file is made before any of them runs. */
+const MIGRATIONS: Record<number, string> = {
+  1: 'ALTER TABLE task ADD COLUMN shelved INTEGER NOT NULL DEFAULT 0 CHECK (shelved IN (0, 1))',
+};
+
 export type Row = Record<string, any>;
 
 /** Thin wrapper: statement cache, nested-safe write transactions, reopenable for restore. */
 export class Store {
   readonly file: string;
+  private backupDir: string | null;
   private db!: DatabaseSync;
   private cache = new Map<string, ReturnType<DatabaseSync['prepare']>>();
   private depth = 0;
 
-  constructor(file: string) {
+  constructor(file: string, backupDir: string | null = null) {
     this.file = file;
+    this.backupDir = backupDir;
     this.open();
   }
 
@@ -152,11 +161,23 @@ export class Store {
       this.db.close();
       throw new Error(`Database schema v${version} is newer than this app (v${SCHEMA_VERSION}). Update FocusQueue first.`);
     }
-    // Future migrations: back up first (see backup.ts), then step the version.
-    if (version === 0) this.tx(() => {
-      this.db.exec(SCHEMA);
+    if (version === SCHEMA_VERSION) return;
+    if (version > 0) this.saveBeforeUpgrade(version);
+    this.tx(() => {
+      // Another process may have upgraded the file since it was opened.
+      const from = this.version();
+      if (from === 0) this.db.exec(SCHEMA);
+      else for (let v = from; v < SCHEMA_VERSION; v++) this.db.exec(MIGRATIONS[v]!);
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
+  }
+
+  private saveBeforeUpgrade(version: number): void {
+    if (!this.backupDir) return;
+    mkdirSync(this.backupDir, { recursive: true, mode: 0o700 });
+    const copy = join(this.backupDir, `focusqueue-pre-upgrade-v${version}-${Date.now()}.db`);
+    this.db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+    chmodSync(copy, 0o600);
   }
 
   close(): void {

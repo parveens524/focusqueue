@@ -79,7 +79,7 @@ function interpret(ctx: Ctx, row: Row, text: string, input: CaptureInput): Captu
     id = existing.id;
     ctx.db.update('task', id, {
       priority: q.priority ?? existing.priority, estimate: q.estimate ?? existing.estimate,
-      available_at: q.availableAt ?? existing.available_at, due_at: q.dueAt ?? existing.due_at, revision: existing.revision + 1,
+      available_at: q.availableAt ?? existing.available_at, due_at: q.dueAt ?? existing.due_at, shelved: 0, revision: existing.revision + 1,
     });
   } else {
     id = createTask(ctx, {

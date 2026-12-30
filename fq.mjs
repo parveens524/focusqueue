@@ -17,6 +17,10 @@ const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
   later [15m|1h|tomorrow]       Bring the current task back later
   capture "text" [--as task|planning]
   queue                         Ready tasks and why the others are not
+  topics ["Area/Name"]          Topics kept in each category, with their task IDs
+  topics "Area/Name" add "A" "B"  Add topics to a category without queueing them
+  pull <id> [<id> ...]          Move topics from their category into the queue
+  putback <id> [<id> ...]       Move topics from the queue back to their category
   reviews                       Review series and their due dates
   today [--date YYYY-MM-DD]     Daily record
   export --from D --to D [--format md|csv] [--out FILE]
@@ -26,7 +30,8 @@ const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
   plan <id> payload             What Claude would receive for it
   plan <id> import <file.json>  Validate a plan and save it as a draft
   plan <id> catalog             Draft from the local system design catalog
-  plan <id> accept [--keys a,b] [--start [--switch]]
+  plan <id> accept [--keys a,b] [--start [--switch] | --keep]
+                                --keep leaves the cards in their categories
   categories                    Valid category paths for plans
   category "Area/Name"          Add a category
 
@@ -41,7 +46,7 @@ const { values: o, positionals: [cmd, ...rest] } = parseArgs({
   options: {
     json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, as: { type: 'string' }, notes: { type: 'string' }, outcome: { type: 'string' },
     date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, format: { type: 'string' }, out: { type: 'string' },
-    keys: { type: 'string' }, start: { type: 'boolean' }, switch: { type: 'boolean' },
+    keys: { type: 'string' }, start: { type: 'boolean' }, keep: { type: 'boolean' }, switch: { type: 'boolean' },
   },
 });
 if (!cmd || o.help) {
@@ -56,14 +61,15 @@ const { capture } = await import('./server/capture.ts');
 const plans = await import('./server/plans.ts');
 const history = await import('./server/history.ts');
 const { listReviews } = await import('./server/reviews.ts');
-const { categories, createCategory, ensureInbox } = await import('./server/tasks.ts');
+const { addTopics, viewShelves } = await import('./server/shelves.ts');
+const { categories, createCategory, ensureInbox, findCategory } = await import('./server/tasks.ts');
 const backups = await import('./server/backup.ts');
 const { planPayload } = await import('./server/ai.ts');
 const { reconcileDaily } = await import('./server/daily.ts');
 const { isDate, localDate, localTime } = await import('./server/time.ts');
 
 const dataDir = getDataDir();
-const ctx = new Ctx(new Store(join(dataDir, 'focusqueue.db')), { backupDir: getBackupDir() });
+const ctx = new Ctx(new Store(join(dataDir, 'focusqueue.db'), getBackupDir()), { backupDir: getBackupDir() });
 ensureInbox(ctx);
 
 const fail = (message) => { throw new AppError(422, 'usage', message); };
@@ -84,6 +90,13 @@ function act(action, options = {}) {
   reconcileDaily(ctx);
   showFocus(r.message);
 }
+function move(to) {
+  const ids = rest.map(Number);
+  if (!ids.length || !ids.every((n) => Number.isInteger(n) && n > 0)) fail('Pass task IDs. “fq topics” lists them.');
+  const r = focus.moveTasks(ctx, { taskIds: ids, to, commandId: randomUUID() });
+  reconcileDaily(ctx);
+  print(r, `${r.topics} topic(s) ${to === 'queue' ? 'moved into the queue' : 'put back'}${r.needed.length ? `, including ${r.needed.join(', ')}, which has to come first` : ''}`);
+}
 const showDraft = (p) => {
   const d = p.draft;
   if (!d) return print(p, `Plan ${p.id} (${p.status}): ${p.input}\nNo draft yet.`);
@@ -103,14 +116,29 @@ const commands = {
     focus.reconcile(ctx);
     const open = 'Open the app to finish it, or pass --as task to save it as written.';
     print(r, { task: () => `Saved: ${r.task.title} (${r.interpreted.join(', ')})`, planning: () => `${r.topics ? `Topics: ${r.topics.join(', ')}. ` : ''}Saved as plan ${r.captureId}. Next: fq plan ${r.captureId} catalog, or import a plan.`,
-      confirm: () => `Not added yet. ${r.questions.join(' ')} ${open}`, duplicate: () => `Not added. “${r.existing.title}” is already open.`,
+      confirm: () => `Not added yet. ${r.questions.join(' ')} ${open}`, duplicate: () => `Not added. “${r.existing.title}” is already open${r.existing.shelved ? ` in ${r.existing.category}. To queue it: fq pull ${r.existing.id}` : ''}.`,
       routine: () => `This looks like a routine. ${open}`, command: () => `This looks like a command: ${r.command.label}. ${open}` }[r.kind]());
   },
   queue() {
     focus.reconcile(ctx);
     const q = focus.viewQueue(ctx);
-    print(q, [...q.eligible.map((t) => `${String(t.rank).padStart(3)}. ${t.title}\n     ${t.effectivePriority}, ${t.area} / ${t.category}. ${t.reason}`), ...q.excluded.map((t) => `  -  ${t.title}\n     ${t.reason}`)].join('\n') || 'The queue is empty');
+    print(q, [...q.eligible.map((t) => `${String(t.rank).padStart(3)}. ${t.title}\n     ${t.effectivePriority}, ${t.area} / ${t.category}. ${t.reason}`), ...q.excluded.filter((t) => t.group !== 'shelved').map((t) => `  -  ${t.title}\n     ${t.reason}`)].join('\n') || 'The queue is empty');
   },
+  topics() {
+    const only = rest[0] && (findCategory(ctx, rest[0]) ?? fail(`No category matches “${rest[0]}”`));
+    if (rest[1] === 'add') {
+      if (rest.length < 3) fail('Pass at least one topic');
+      const r = addTopics(ctx, only.id, rest.slice(2).join('\n'), randomUUID());
+      return print(r, `${r.taskIds.length} added to ${only.path}${r.skipped.length ? `. Already there: ${r.skipped.join(', ')}` : ''}`);
+    }
+    if (rest[1]) fail(`Unknown topics command: ${rest[1]}`);
+    focus.reconcile(ctx);
+    const shelves = viewShelves(ctx).filter((s) => (only ? s.id === only.id : s.kept.length + s.queued.length));
+    const line = (t) => `   ${String(t.taskIds[0]).padStart(5)}  ${t.title}${t.cards > 1 ? ` (${t.cards - t.done} cards left)` : ''}`;
+    print(shelves, shelves.map((s) => [`${s.area}/${s.name}`, `  In the category: ${s.kept.length}`, ...s.kept.map(line), `  In the queue: ${s.queued.length}`, ...s.queued.map(line)].join('\n')).join('\n') || 'No topics yet');
+  },
+  pull: () => move('queue'),
+  putback: () => move('category'),
   reviews() {
     const r = listReviews(ctx);
     print(r, r.map((x) => `${x.title}: ${x.passed}/${x.rounds} (${x.states.join(', ')})${x.nextDue ? `, next ${x.nextDue}` : ''}`).join('\n') || 'No reviews yet');
@@ -153,7 +181,7 @@ const commands = {
         if (!draft) fail('This plan has no draft');
         const keys = o.keys ? o.keys.split(',') : plans.autoKeys(draft);
         if (!keys.length) fail(`Nothing can be added yet. “fq plan ${id}” shows what each item needs.`);
-        const r = plans.acceptPlan(ctx, id, { keys, mode: o.start ? 'start' : 'queue', ...(o.switch ? { current: 'switch' } : {}), commandId: randomUUID() });
+        const r = plans.acceptPlan(ctx, id, { keys, mode: o.start ? 'start' : o.keep ? 'category' : 'queue', ...(o.switch ? { current: 'switch' } : {}), commandId: randomUUID() });
         focus.reconcile(ctx);
         return print(r, `${r.added} added as ${r.cards} cards, ${r.linked.length} already queued, ${r.held.length} held for review, ${r.remaining} still in draft`);
       }

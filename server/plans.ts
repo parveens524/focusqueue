@@ -9,7 +9,8 @@ import type { Row } from './db.ts';
 import { act, reconcile } from './focus.ts';
 import { briefHints } from './parse.ts';
 import { readFocus } from './selection.ts';
-import { addDependency, categories, createCategory, createTask, findCategory, findDuplicate, requireCategory } from './tasks.ts';
+import { moveSet, place } from './shelves.ts';
+import { addDependency, categories, createCategory, createTask, findCategory, findDuplicate, getTask, requireCategory } from './tasks.ts';
 import { catalogEntry, covers, parseTopics, sortTopics } from './topics.ts';
 import { endOfDay, isDate, isTime, toInstant } from './time.ts';
 
@@ -234,7 +235,7 @@ export function extendGoal(ctx: Ctx, captureId: number, goalId: number): void {
 }
 
 export interface AcceptInput {
-  keys: string[]; mode?: 'queue' | 'start'; commandId: string;
+  keys: string[]; mode?: 'queue' | 'start' | 'category'; commandId: string;
   /** Per item: add despite a match, or update the matched task instead. */
   resolutions?: Record<string, 'add' | 'update'>;
   current?: 'keep' | 'switch';
@@ -266,6 +267,7 @@ export function acceptPlan(ctx: Ctx, id: number, p: AcceptInput): Receipt {
           ctx.db.run('UPDATE task SET done_when = ?, estimate = ?, priority = ?, revision = revision + 1 WHERE id = ?', card.doneWhen, card.estimateMinutes, card.priority, i.match.taskId);
         }
         const last = i.match.taskId ?? ctx.db.get("SELECT id FROM task WHERE scenario_id = ? AND status = 'open' ORDER BY part_index DESC, card_index DESC LIMIT 1", i.match.scenarioId)!.id;
+        if (p.mode !== 'category') place(ctx, moveSet(ctx, [getTask(ctx, last)], 'queue').rows, 'queue');
         for (const card of i.cards) existing.set(card.ref, last);
         if (!known.some((t) => covers(i, t))) linked.push(i.match.title);
         settled.add(i.key);
@@ -303,7 +305,7 @@ export function acceptPlan(ctx: Ctx, id: number, p: AcceptInput): Receipt {
         const taskId = createTask(ctx, {
           title: card.title, description: card.description, doneWhen: card.doneWhen, categoryId: i.categoryId!, goalId, batchAt, position: position++,
           priority: card.priority, estimate: card.estimateMinutes, availableAt: instant(ctx, card.availableAt, false), dueAt: instant(ctx, card.dueAt, true),
-          scenarioId, partIndex: card.part, partTitle: card.partTitle ?? undefined, cardIndex: n + 1, tags: i.tags, checklist: card.checklist, relevance: card.relevance || i.reason,
+          scenarioId, partIndex: card.part, partTitle: card.partTitle ?? undefined, cardIndex: n + 1, tags: i.tags, checklist: card.checklist, relevance: card.relevance || i.reason, shelved: p.mode === 'category',
         });
         ids.set(card.ref, taskId);
         taskIds.push(taskId);

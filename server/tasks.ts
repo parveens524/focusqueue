@@ -86,7 +86,7 @@ export interface NewTask {
   estimate?: number | null; availableAt?: number | null; dueAt?: number | null; softDue?: boolean;
   routineId?: number; scheduledDate?: string; scenarioId?: number; partIndex?: number; partTitle?: string; cardIndex?: number;
   planId?: number; round?: number; tags?: string[]; checklist?: string[]; relevance?: string | null; sourceUrl?: string | null;
-  notes?: string; follow?: Follow | null;
+  notes?: string; follow?: Follow | null; shelved?: boolean;
 }
 
 export function createTask(ctx: Ctx, t: NewTask): number {
@@ -105,7 +105,7 @@ export function createTask(ctx: Ctx, t: NewTask): number {
     scenario_id: t.scenarioId ?? null, part_index: t.partIndex ?? null, part_title: t.partTitle ?? null, card_index: t.cardIndex ?? null,
     plan_id: t.planId ?? null, round: t.round ?? null, tags: JSON.stringify(t.tags ?? []), checklist: JSON.stringify(t.checklist ?? []),
     relevance: t.relevance ?? null, source_url: t.sourceUrl ?? null, notes: t.notes ?? '',
-    follow: t.follow ? JSON.stringify(t.follow) : null, created_at: now,
+    follow: t.follow ? JSON.stringify(t.follow) : null, created_at: now, shelved: t.shelved ? 1 : 0,
   });
 }
 
@@ -178,7 +178,7 @@ export function viewTask(ctx: Ctx, t: Row, cats = categories(ctx)) {
     availableAt: t.available_at, dueAt: t.due_at, softDue: !!t.soft_due, snoozeUntil: t.snooze_until, blockReason: t.block_reason,
     routineId: t.routine_id, scheduledDate: t.scheduled_date, planId: t.plan_id, round: t.round,
     tags: json<string[]>(t.tags, []), checklist: json<string[]>(t.checklist, []), relevance: t.relevance, sourceUrl: t.source_url,
-    notes: t.notes, artifact: t.artifact, revision: t.revision, createdAt: t.created_at, closedAt: t.closed_at,
+    notes: t.notes, artifact: t.artifact, revision: t.revision, createdAt: t.created_at, closedAt: t.closed_at, shelved: !!t.shelved,
   };
 }
 

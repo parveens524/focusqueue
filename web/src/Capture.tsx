@@ -106,10 +106,10 @@ function Resolve({ result, text, requestId, zone, onClose, send }: { result: Pen
   if (result.kind === 'duplicate') {
     return (
       <Dialog title="You already have this task" onClose={onClose}>
-        <p>“{result.existing.title}” is open in {result.existing.area} / {result.existing.category}.</p>
+        <p>“{result.existing.title}” is {result.existing.shelved ? 'kept' : 'open'} in {result.existing.area} / {result.existing.category}{result.existing.shelved && ', and it is not in your queue'}.</p>
         <div className="row end">
           <button onClick={onClose}>Keep existing</button>
-          <button onClick={() => void send({ text, requestId, fields, duplicate: 'update' })}>Update it</button>
+          <button onClick={() => void send({ text, requestId, fields, duplicate: 'update' })}>{result.existing.shelved ? 'Add that one to the queue' : 'Update it'}</button>
           <button className="primary" onClick={() => void send({ text, requestId, fields, duplicate: 'add' })}>Add separately</button>
         </div>
       </Dialog>

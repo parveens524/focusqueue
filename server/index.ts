@@ -18,7 +18,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 const dataDir = getDataDir();
-const ctx = new Ctx(new Store(join(dataDir, 'focusqueue.db')), { backupDir: getBackupDir() });
+const ctx = new Ctx(new Store(join(dataDir, 'focusqueue.db'), getBackupDir()), { backupDir: getBackupDir() });
 const webDir = join(PROJECT_ROOT, 'web', 'dist');
 // The Vite dev server proxies here with its own Host header.
 const app = buildApp(ctx, { webDir, allowedPorts: () => [port, 4311] });

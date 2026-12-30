@@ -60,7 +60,11 @@ export function reconcileDaily(ctx: Ctx): void {
         setSlot(ctx, today, target.id, 'deferred', linked?.status === 'open' ? linked.id : null, why);
         continue;
       }
-      if (linked?.status === 'open') {
+      if (linked?.status === 'open' && linked.shelved && (target.kind === 'custom' || target.kind === 'reading')) {
+        setSlot(ctx, today, target.id, 'deferred', linked.id, 'You put this back in its category. It returns tomorrow.');
+        continue;
+      }
+      if (linked?.status === 'open' && !linked.shelved) {
         if (s!.status !== 'planned') setSlot(ctx, today, target.id, 'planned', linked.id, null);
         continue;
       }
@@ -87,10 +91,14 @@ const isTopicWork = (ctx: Ctx, t: Row): boolean =>
 
 const designCategory = (ctx: Ctx, t: DailyTarget): number | null => t.categoryId ?? findCategory(ctx, 'System design')?.id ?? null;
 
+/** A daily target comes round again even if yesterday's was put back. */
+const toQueue = (ctx: Ctx, id: number) => ctx.db.run('UPDATE task SET shelved = 0, revision = revision + 1 WHERE id = ? AND shelved = 1', id);
+
 function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Ranked[]): void {
   if (target.kind === 'custom') {
     if (!target.definition) return setSlot(ctx, today, target.id, 'needs_definition', null, `What should “${target.label}” mean each day? Define it once.`);
     const open = ctx.db.get(`SELECT t.id FROM daily_slot s JOIN task t ON t.id = s.task_id WHERE s.target = ? AND t.status = 'open' ORDER BY s.local_date DESC LIMIT 1`, target.id);
+    if (open) toQueue(ctx, open.id);
     const id = open?.id ?? createTask(ctx, {
       title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: target.id === 'dsa' ? 'The solution passes, and its time and space complexity are written down' : `Spend ${target.minutes} minutes and note one result`,
       categoryId: target.categoryId ?? (target.id === 'dsa' ? findCategory(ctx, 'DSA')?.id : null) ?? ensureInbox(ctx), follow: { mode: 'none' },
@@ -99,7 +107,10 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
   }
   if (target.kind === 'reading') {
     const carried = ctx.db.get("SELECT t.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' LIMIT 1");
-    if (carried) return setSlot(ctx, today, target.id, 'planned', carried.id, null);
+    if (carried) {
+      toQueue(ctx, carried.id);
+      return setSlot(ctx, today, target.id, 'planned', carried.id, null);
+    }
     const a = pickArticle(ctx);
     if (!a) return setSlot(ctx, today, target.id, 'empty', null, 'No matching article');
     const id = createTask(ctx, {
@@ -124,7 +135,8 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
   const next = fits.find((r) => r.task.card_index > 1 || r.task.started) ?? fits[0] ?? inCategory[0];
   if (next) return setSlot(ctx, today, target.id, 'planned', next.task.id, null);
   if (!categoryId) return setSlot(ctx, today, target.id, 'empty', null, 'Add a “System design” category first');
-  const pending = ctx.db.get("SELECT 1 FROM task WHERE category_id = ? AND status = 'open' AND kind = 'task'", categoryId);
+  const pending = ctx.db.get("SELECT min(shelved) shelved FROM task WHERE category_id = ? AND status = 'open' AND kind = 'task' HAVING count(*) > 0", categoryId);
+  if (pending?.shelved) return setSlot(ctx, today, target.id, 'empty', null, 'Your design topics are all in their category. Pull one into the queue.');
   if (pending) return setSlot(ctx, today, target.id, 'empty', null, 'Your open design work is waiting, blocked or paused');
   if (!target.catalogApproved) return setSlot(ctx, today, target.id, 'empty', null, 'Nothing is queued. Allow the local catalog to fill this, or add a design task.');
   const entry = catalog().find((e) => !ctx.db.get('SELECT 1 FROM scenario WHERE key = ?', e.key));
