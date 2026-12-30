@@ -8,7 +8,7 @@ import { dailyBackup, listBackups, manualBackup, restoreByName } from './backup.
 import { applyCommand, capture, preview } from './capture.ts';
 import { AppError, Ctx, PRIORITIES, type Settings } from './context.ts';
 import { crunchPlan, defineTarget, reconcileDaily, viewDaily } from './daily.ts';
-import { act, focusSelection, heartbeat, reconcile, undoAdd, viewFocus, viewQueue } from './focus.ts';
+import { act, focusSelection, heartbeat, moveTasks, reconcile, undoAdd, viewFocus, viewQueue } from './focus.ts';
 import { range, toCsv, toMarkdown, viewDay } from './history.ts';
 import { listInterviews, saveInterview } from './interviews.ts';
 import { acceptPlan, addTopicCategories, autoKeys, catalogPlan, discardPlan, extendGoal, getCapture, listPlans, saveDraft, viewPlan } from './plans.ts';
@@ -16,6 +16,7 @@ import { checkSource, listArticles, refresh, setArticleState, type Fetcher } fro
 import { listReviews, patchFollow, recordAttempt } from './reviews.ts';
 import { listRoutines, previewDates, saveRoutine } from './routines.ts';
 import { readFocus } from './selection.ts';
+import { addTopics, viewShelves } from './shelves.ts';
 import { briefHints } from './parse.ts';
 import { parseTopics } from './topics.ts';
 import { categories, createCategory, ensureInbox, getTask, patchArea, patchCategory, patchTask, seedAreas, SUGGESTED_AREAS, viewTask } from './tasks.ts';
@@ -78,7 +79,7 @@ const Body = {
     deadlineTime: time.nullable().optional(), startDate: date.optional(), endDate: date.nullable().optional(), missedPolicy: z.enum(['expire', 'carry']).optional(), active: z.boolean().optional(),
   }),
   accept: z.object({
-    keys: z.array(str(80)).max(40), mode: z.enum(['queue', 'start']).optional(), commandId: command,
+    keys: z.array(str(80)).max(40), mode: z.enum(['queue', 'start', 'category']).optional(), commandId: command,
     resolutions: z.record(z.string(), z.enum(['add', 'update'])).optional(), current: currentChoice,
   }),
   command: z.discriminatedUnion('type', [
@@ -166,6 +167,11 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
     return { undo, ...state() };
   });
   app.post('/api/tasks/undo-add', (req) => ({ ...undoAdd(ctx, parse(z.object({ taskIds: z.array(id).min(1).max(500) }), req.body).taskIds), ...state() }));
+  app.post('/api/tasks/move', (req) => {
+    const moved = moveTasks(ctx, parse(z.object({ taskIds: z.array(id).min(1).max(500), to: z.enum(['queue', 'category']), commandId: command }), req.body));
+    reconcileDaily(ctx);
+    return { ...moved, ...state() };
+  });
   app.get('/api/tasks/:id', (req) => {
     const t = getTask(ctx, param(req));
     return {
@@ -197,6 +203,11 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
     areas: ctx.db.all('SELECT * FROM area ORDER BY position, id').map((a) => ({ id: a.id, name: a.name, priority: a.default_priority, paused: !!a.paused, archived: !!a.archived, follow: a.follow ? JSON.parse(a.follow) : null })),
     categories: categories(ctx), suggested: SUGGESTED_AREAS.map((a) => ({ name: a.name, categories: a.categories })), goals: goals(),
   }));
+  app.get('/api/shelves', () => ({ shelves: viewShelves(ctx) }));
+  app.post('/api/categories/:id/topics', (req) => {
+    const b = parse(z.object({ text: str(20000).min(1), commandId: command }), req.body);
+    return { ...addTopics(ctx, param(req), b.text, b.commandId), ...state() };
+  });
   app.post('/api/categories', (req) => ({ id: createCategory(ctx, parse(Body.category, req.body)) }));
   app.patch('/api/categories/:id', (req) => { patchCategory(ctx, param(req), parse(Body.categoryPatch, req.body)); reconcile(ctx); return { ok: true }; });
   app.patch('/api/areas/:id', (req) => {

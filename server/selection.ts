@@ -10,7 +10,7 @@ import { DAY, HOUR, endOfDay, humanDuration, localDate, localTime } from './time
 
 export interface Scope { areaId?: number; categoryId?: number; goalId?: number }
 
-export type ExcludedGroup = 'waiting' | 'blocked' | 'filtered' | 'paused' | 'unestimated' | 'skipped';
+export type ExcludedGroup = 'waiting' | 'blocked' | 'filtered' | 'paused' | 'unestimated' | 'skipped' | 'shelved';
 
 export interface Ranked { task: Row; reason: string; priority: Priority; prioritySource: string; band: number; hardDue: boolean; interview: string | null; key: number[] }
 export interface Excluded { task: Row; group: ExcludedGroup; reason: string; until: number | null }
@@ -57,7 +57,7 @@ export function rank(ctx: Ctx, focus: Focus = readFocus(ctx)): Ranking {
     FROM task t LEFT JOIN scenario s ON s.id = t.scenario_id LEFT JOIN followup_plan p ON p.id = t.plan_id
     WHERE t.status = 'open' ORDER BY t.id`);
   const unmet = new Map<number, Row[]>();
-  for (const d of ctx.db.all(`SELECT d.task_id, p.id, p.title, p.status FROM dependency d
+  for (const d of ctx.db.all(`SELECT d.task_id, p.id, p.title, p.status, p.shelved FROM dependency d
       JOIN task p ON p.id = d.prereq_id WHERE p.status <> 'done'`)) {
     (unmet.get(d.task_id) ?? unmet.set(d.task_id, []).get(d.task_id)!).push(d);
   }
@@ -70,13 +70,14 @@ export function rank(ctx: Ctx, focus: Focus = readFocus(ctx)): Ranking {
   for (const t of tasks) {
     if (t.id === focus.current_id) continue;
     const c = cats.get(t.category_id)!;
+    if (t.shelved && !c.archived) { out(t, 'shelved', `In ${c.name}, not in your queue`); continue; }
     if (c.paused || c.archived) { out(t, 'paused', `${c.path} is ${c.archived ? 'archived' : 'paused'}`); continue; }
     if (t.plan_status === 'suspended') { out(t, 'blocked', 'The original task was reopened'); continue; }
     if (t.block_reason) { out(t, 'blocked', t.block_reason); continue; }
     const pre = unmet.get(t.id);
     if (pre) {
       const dead = pre.find((p) => p.status !== 'open');
-      out(t, 'blocked', dead ? `Prerequisite “${dead.title}” was ${dead.status}. Remove or replace it.` : `Needs “${pre[0]!.title}” first`);
+      out(t, 'blocked', dead ? `Prerequisite “${dead.title}” was ${dead.status}. Remove or replace it.` : `Needs “${pre[0]!.title}” first${pre[0]!.shelved ? ', which is not in your queue' : ''}`);
       continue;
     }
     if (!inScope(t, c, focus)) { out(t, 'filtered', focus.selection ? 'Outside your current selection' : 'Hidden by the current scope'); continue; }

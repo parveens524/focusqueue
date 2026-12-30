@@ -8,6 +8,7 @@ import { rank, readFocus, STALE_AFTER, type Focus, type Ranking, type Scope } fr
 import { recordAttempt, removeTask, resolveFollow, reverseAttempt, scheduleAfterCompletion, suspendChain, moveFollowUp, type Outcome, type Scheduled } from './reviews.ts';
 import { reconcileRoutines } from './routines.ts';
 import { addDependency, categories, getTask, viewTask } from './tasks.ts';
+import { moveSet, place, topicKey } from './shelves.ts';
 import { addDays, endOfDay, HOUR, MINUTE, toInstant } from './time.ts';
 
 export type Action = 'start' | 'pause' | 'done' | 'later' | 'skip' | 'blocked' | 'cancel' | 'choose' | 'pin' | 'unpin'
@@ -333,6 +334,8 @@ export function focusSelection(ctx: Ctx, p: { taskIds: number[]; startId?: numbe
     const ids = [...new Set(p.taskIds)];
     if (!ids.length) throw new AppError(422, 'empty_selection', 'Select at least one task');
     for (const id of ids) if (getTask(ctx, id).status !== 'open') throw new AppError(422, 'not_open', 'Every selected task must be open');
+    // Choosing something by name or by hand is a request to work on it, wherever it is kept.
+    place(ctx, ids.map((id) => getTask(ctx, id)).filter((t) => t.shelved), 'queue');
     if (p.startId && !ids.includes(p.startId)) throw new AppError(422, 'bad_start', 'Start with one of the selected tasks');
     const next: Focus = { ...f, selection: ids };
     const mustSwitch = f.current_id !== null && p.startId !== undefined && p.startId !== f.current_id;
@@ -348,6 +351,33 @@ export function focusSelection(ctx: Ctx, p: { taskIds: number[]; startId?: numbe
     setFocus(ctx, { suspended: 0 });
     advance(ctx);
     return { count: ids.length };
+  });
+}
+
+/** Moves topics between their category and the queue. A topic's cards, and anything it still needs, move together. */
+export function moveTasks(ctx: Ctx, p: { taskIds: number[]; to: 'queue' | 'category'; commandId?: string }) {
+  return ctx.command(p.commandId, `move:${p.to}`, () => {
+    const asked = [...new Set(p.taskIds)].map((id) => getTask(ctx, id));
+    const { rows, needed } = moveSet(ctx, asked, p.to);
+    if (!rows.length) {
+      throw new AppError(422, 'nothing_to_move', p.to === 'queue' ? 'That is already in your queue'
+        : asked.every((t) => t.status === 'open' && t.shelved) ? 'That is already in its category'
+        : 'Only open tasks can go back to a category. Reviews, follow-ups and routines follow their own schedule.');
+    }
+    place(ctx, rows, p.to);
+    const ids = new Set(rows.map((t) => t.id as number));
+    const f = readFocus(ctx);
+    if (p.to === 'category') {
+      if (f.current_id && ids.has(f.current_id)) leaveCurrent(ctx);
+      if (f.selection?.some((id) => ids.has(id))) {
+        const left = f.selection.filter((id) => !ids.has(id));
+        setFocus(ctx, { selection: left.length ? JSON.stringify(left) : null });
+      }
+    }
+    setFocus(ctx, {});
+    if (readFocus(ctx).pin_id) checkPin(ctx, readFocus(ctx), rank(ctx));
+    advance(ctx);
+    return { taskIds: [...ids], topics: new Set(rows.map(topicKey)).size, needed };
   });
 }
 
@@ -415,9 +445,9 @@ export function viewFocus(ctx: Ctx) {
   else state = 'all_done';
 
   const now = ctx.now();
-  const hidden = [...group('filtered'), ...group('unestimated')]
+  const hidden = [...group('filtered'), ...group('unestimated'), ...group('shelved')]
     .filter((e) => !e.task.soft_due && e.task.due_at && e.task.due_at <= now + 2 * HOUR)
-    .map((e) => ({ id: e.task.id, title: e.task.title, dueAt: e.task.due_at, overdue: e.task.due_at < now }));
+    .map((e) => ({ id: e.task.id, title: e.task.title, dueAt: e.task.due_at, overdue: e.task.due_at < now, shelved: e.group === 'shelved' }));
 
   let current = null;
   let urgent = null;
@@ -465,6 +495,7 @@ export function viewFocus(ctx: Ctx) {
     counts: {
       eligible: eligible.length, waiting: group('waiting').length, blocked: group('blocked').length,
       filtered: group('filtered').length + group('unestimated').length, paused: group('paused').length,
+      shelved: new Set(group('shelved').map((e) => topicKey(e.task))).size,
       reviewsDue: ctx.db.get<{ n: number }>(`SELECT count(*) n FROM task t JOIN followup_plan p ON p.id = t.plan_id
         WHERE t.status = 'open' AND p.status = 'active' AND t.due_at <= ?`, endOfDay(ctx.today(), settings.zone))!.n,
     },
@@ -486,7 +517,7 @@ export function viewQueue(ctx: Ctx, filter: { goalId?: number; categoryId?: numb
     && (!filter.tag || json<string[]>(t.tags, []).includes(filter.tag)) && (!filter.maxMinutes || (t.estimate !== null && t.estimate <= filter.maxMinutes))
     && (!filter.kind || t.kind === filter.kind);
   const shape = (t: Row) => ({ ...viewTask(ctx, t, cats), goal: goalNames.get(t.goal_id) ?? null, scenario: scenarios.get(t.scenario_id) ?? null });
-  const lastSelected = new Map(ctx.db.all("SELECT task_id, max(at) at FROM event WHERE action = 'selected' GROUP BY task_id").map((r) => [r.task_id, r.at]));
+  const lastSelected = new Map(ctx.db.all("SELECT task_id, max(at) at FROM event WHERE action IN ('selected', 'pulled') GROUP BY task_id").map((r) => [r.task_id, r.at]));
   return {
     revision: f.revision, currentId: f.current_id, pinId: f.pin_id,
     eligible: eligible.filter((r) => keep(r.task)).map((r, i) => ({

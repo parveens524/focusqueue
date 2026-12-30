@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, newId, type ActionOptions, type Action, type Catalog, type State } from './api.ts';
 import { Capture } from './Capture.tsx';
+import { Categories } from './Categories.tsx';
 import { Focus } from './Focus.tsx';
 import { Plans } from './Plans.tsx';
 import { Queue } from './Queue.tsx';
@@ -104,7 +105,7 @@ export function App() {
   const [view = '', arg] = path;
   const { focus, today } = app.state;
   const ended = focus.state === 'suspended';
-  const page = view === 'queue' ? <Queue /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
+  const page = view === 'queue' ? <Queue /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
     : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'areas'} /> : <Focus />;
   const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{!!count && <span>{count}</span>}</a>;
   const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
@@ -113,7 +114,7 @@ export function App() {
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <header className="top">
         <a className="brand" href="#/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="9" /><path d="M11 6v5l3 2" /></svg>FocusQueue</a>
-        <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
+        <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('categories', 'Categories')}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
         <div className="top-day">
           <span className="wide-only">{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
           <button disabled={busy} onClick={() => { location.hash = '#/'; void app.act(ended ? 'resume' : 'end_day'); }}>{ended ? 'Resume day' : 'End day'}</button>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, newId, type Card, type Draft, type Item, type PlanView, type Receipt, type Settings, type State } from './api.ts';
 import { planNow } from './Capture.tsx';
+import { moveTopics } from './move.ts';
 import { CategorySelect, Dialog, Empty, Field, PrioritySelect, useApp } from './ui.tsx';
 
 export function Plans({ id }: { id: number | null }) {
@@ -79,7 +80,8 @@ function Plan({ id }: { id: number }) {
       )}
       {!settings.ai.enabled && plan.status !== 'accepted' && <p className="small muted">Claude planning is off. <a href="#/settings/claude">Turn it on in Settings</a>. The local catalog covers system design and works offline.</p>}
       {plan.receipt && <p className="banner">{describe(plan.receipt)}</p>}
-      {plan.status === 'accepted' && <div className="actions"><a className="button primary" href="#/">Go to focus</a><a className="button" href="#/queue">Open the queue</a></div>}
+      {plan.status === 'accepted' && <div className="actions"><a className="button primary" href="#/">Go to focus</a><a className="button" href="#/queue">Open the queue</a>
+        {!!plan.receipt?.taskIds.length && <button className="quiet" onClick={() => void moveTopics(app, plan.receipt!.taskIds, 'category').then((ok) => { if (ok) location.hash = '#/categories'; })}>Keep them in categories for now</button>}</div>}
       {plan.draft && <Editor key={JSON.stringify(plan.draft.items.map((i) => i.key))} plan={plan} setPlan={setPlan} />}
       {payload !== null && <Dialog title="This is everything Claude would receive" onClose={() => setPayload(null)}><pre className="payload">{JSON.stringify(payload, null, 2)}</pre></Dialog>}
     </>
@@ -102,7 +104,7 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
     setPlan(await api<PlanView>('PUT', `/plans/${plan.id}`, { plan: { goal, brief, questions, items }, cardCap: next.cardCap }));
   });
   const edit = (fn: (items: Item[]) => Item[]) => save({ ...d, items: fn(structuredClone(d.items)) });
-  const accept = async (mode: 'queue' | 'start', current?: 'keep' | 'switch', keys = picked): Promise<void> => {
+  const accept = async (mode: 'queue' | 'start' | 'category', current?: 'keep' | 'switch', keys = picked): Promise<void> => {
     try {
       const r = await api<{ receipt: Receipt; plan: PlanView } & State>('POST', `/plans/${plan.id}/accept`, { keys, mode, current, resolutions: repeat, commandId: command.current });
       command.current = newId();
@@ -135,6 +137,7 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
       <div className="actions">
         <button className="primary" disabled={!chosen.length} onClick={() => void accept('start')}>Start this plan</button>
         <button disabled={!chosen.length} onClick={() => void accept('queue')}>Add to queue</button>
+        <button disabled={!chosen.length} onClick={() => void accept('category')}>Keep in categories</button>
         <button className="quiet" onClick={() => void accept('queue', undefined, d.items.map((i) => i.key))}>Add all</button>
         <a href="#/plans">Keep as draft</a>
       </div>

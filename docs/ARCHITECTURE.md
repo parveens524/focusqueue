@@ -14,6 +14,7 @@ scheduler, every minute ── startScheduler ───────────�
 | `db.ts`, `context.ts` | Schema, transactions, settings, injectable clock, idempotent commands, event log |
 | `tasks.ts` | Tasks, categories, dependencies, duplicates |
 | `selection.ts` | Ranks every open task and gives a reason for each one, eligible or not |
+| `shelves.ts` | Which topics wait in their category and which are in the queue |
 | `focus.ts` | The current card and every action on it |
 | `reviews.ts`, `routines.ts` | Revision series and follow-ups; recurring occurrences |
 | `parse.ts`, `capture.ts` | Free text to a task, routine, command or planning request |
@@ -24,6 +25,7 @@ scheduler, every minute ── startScheduler ───────────�
 ## Decisions
 
 - **One current card.** The `focus` table has one row. Each change raises its `revision`. A client holding an old revision gets `409 stale_focus` and reloads.
+- **In the queue or in a category.** `task.shelved` is separate from status. A shelved task is open and keeps its deadline, notes and progress, but is never offered. The cards of one exercise move together, and pulling a topic also pulls whatever it still needs.
 - **Retries are safe.** Every write carries a command ID. Its result is stored in the same transaction, so a repeat returns the stored result.
 - **History is events.** Undo marks events as reversed rather than deleting them, so past days stay explainable.
 - **Time.** Instants are UTC milliseconds. Dates are local to the configured zone. Each event keeps the local date it happened on.

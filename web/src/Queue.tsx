@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Priority, type QueueView } from './api.ts';
 import { startSelection } from './Capture.tsx';
+import { moveTopics } from './move.ts';
 import { HiddenDeadlines } from './Focus.tsx';
 import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatWhen, PRIORITY_LABEL, PrioritySelect, useApp } from './ui.tsx';
 
@@ -59,7 +60,7 @@ export function Queue() {
       {chosen.length > 0 && (
         <div className="selection" role="status">
           <span>{chosen.length} selected, {chosen.reduce((n, t) => n + (t.estimate ?? 0), 0)} min</span>
-          <button className="primary" onClick={() => void startSelection(app, picked)}>Focus on selection</button><button className="link" onClick={() => setPicked([])}>Clear</button>
+          <button className="primary" onClick={() => void startSelection(app, picked)}>Focus on selection</button><button onClick={() => void moveTopics(app, picked, 'category', chosen[0]!.title).then((ok) => ok && setPicked([]))}>Put back in category</button><button className="link" onClick={() => setPicked([])}>Clear</button>
         </div>
       )}
       <div className="sheet"><ol className="list">
@@ -74,10 +75,12 @@ export function Queue() {
             note={`${t.reason}${t.stale ? ' Ready for over a week. Still worth doing?' : ''}`}
             priority={<PrioritySelect label={`Priority of ${t.title}`} value={t.priority} inherit={t.priority ? 'Inherit' : `${PRIORITY_LABEL[t.effectivePriority]} (inherited)`} onChange={(p) => void reprioritize(t, p)} />}>
             {q.pinId === t.id ? <button className="pinned" onClick={() => void app.act('unpin')}>Pinned</button> : <button onClick={() => void app.act('pin', {}, t.id)}>Pin next</button>}
+            {t.kind === 'task' && !t.routineId && <button aria-label={`Put back in ${t.category}: ${t.title}`} title={`Keep it in ${t.category} until you pull it again`} onClick={() => void moveTopics(app, [t.id], 'category', t.title)}>Put back</button>}
             <button className="soft" onClick={() => void start(t.id)}>Start now</button>
           </Row>
         ))}
       </ol>{q.eligible.length === 0 && <Empty>{filtering ? 'Nothing is ready with these filters.' : 'Nothing else is ready.'}</Empty>}</div>
+      {focus.counts.shelved > 0 && <p className="shelf-hint">{focus.counts.shelved} more {focus.counts.shelved === 1 ? 'topic is' : 'topics are'} waiting in your categories. <a href="#/categories">Choose what to pull in</a></p>}
       {parked.length > 0 && <section><h2>Not ready yet</h2>
         <ul className="list">{parked.map((t) => (
           <li key={t.id} className="item q"><div className="grow"><button className="title" onClick={() => setEditing(t.id)}>{t.title}</button></div><span className="grow muted">{t.reason}</span>

@@ -5,6 +5,7 @@ import type { viewPlan } from '../../server/plans.ts';
 import type { viewDaily } from '../../server/daily.ts';
 import type { listRoutines } from '../../server/routines.ts';
 import type { listArticles } from '../../server/reading.ts';
+import type { viewShelves } from '../../server/shelves.ts';
 import type { Category } from '../../server/tasks.ts';
 
 export type { Action, ActionOptions, Category };
@@ -16,6 +17,8 @@ export type { Crunch } from '../../server/daily.ts';
 export type { HistoryItem } from '../../server/history.ts';
 export type FocusView = ReturnType<typeof viewFocus>;
 export type QueueView = ReturnType<typeof viewQueue>;
+export type Shelf = ReturnType<typeof viewShelves>[number];
+export type { Topic } from '../../server/shelves.ts';
 export type DayView = ReturnType<typeof viewDay>;
 export type Review = ReturnType<typeof listReviews>[number];
 export type PlanView = ReturnType<typeof viewPlan> & { direct?: boolean };
