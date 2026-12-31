@@ -18,8 +18,9 @@ After the first build, `npm start` is enough.
 
 - **Capture.** Press `/` and type. `Finish slides by Friday 5pm for 45 minutes, high priority` sets the priority, deadline and estimate. A goal such as `Give me 12 systems to design, including Uber and Twitter` opens a draft plan instead.
 - **Topics.** Type only a subject, such as `Distributed locking`, or paste a list with one per line. With Claude on, each becomes a sequence of 15 to 30 minute cards that goes straight into the queue. Repeats are recognized, and reviews and interview ordering apply as usual. If an everyday word is taken for a task, start with `learn`.
+- **Plan day.** The first visit of the day asks what fits. Choose how much time you have, adjust the suggested tasks, and start. Focus then offers only that plan. Urgent tasks and tasks due today join it, and everything else waits in the queue. You can skip it, or reopen it from **Plan day** at the top.
 - **Categories.** Every category holds as many topics as you like, for example 20 under System design. Pull the ones you want into the queue, and put them back at any time. Focus only offers what is in the queue. Paste a list there to add topics without queueing them.
-- **Focus.** One card, with the reason it was chosen. Shortcuts: `S` start or pause, `D` done, `L` later, `B` blocked, `N` skip.
+- **Focus.** One card, with the reason it was chosen. Shortcuts: `S` start or pause, `D` done, `L` not now, `B` blocked, `N` after the next task.
 - **Queue.** Everything else, in order, and why anything is held back. Pick several and focus on only those.
 - **Today.** What you finished, deferred and missed, with Markdown and CSV export.
 - **Settings.** Areas, routines, interviews, daily targets, reading sources, Claude and backups.

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, newId, type Card, type Draft, type Item, type PlanView, type Receipt, type Settings, type State } from './api.ts';
 import { planNow } from './Capture.tsx';
-import { moveTopics } from './move.ts';
+import { moveTopics, OUTSIDE } from './move.ts';
 import { CategorySelect, Dialog, Empty, Field, PrioritySelect, useApp } from './ui.tsx';
 
 export function Plans({ id }: { id: number | null }) {
@@ -89,8 +89,8 @@ function Plan({ id }: { id: number }) {
 }
 
 const describe = (r: Receipt) => [`${r.added} added as ${r.cards} cards`, r.linked.length && `already planned: ${r.linked.join(', ')}`, r.held.length && `${r.held.length} held for review`, r.remaining && `${r.remaining} still in draft`, r.missing?.length && `not planned: ${r.missing.join(', ')}`].filter(Boolean).join(' · ');
-function announce(app: ReturnType<typeof useApp>, r: Receipt) {
-  app.toast({ text: describe(r), undo: r.taskIds.length ? () => void app.attempt(async () => app.setState(await api<State>('POST', '/tasks/undo-add', { taskIds: r.taskIds }))) : undefined });
+function announce(app: ReturnType<typeof useApp>, r: Receipt, queued = true) {
+  app.toast({ text: `${describe(r)}${queued && r.cards && app.state.focus.scope.day ? `.${OUTSIDE.replace('It waits', 'They wait')}` : ''}`, undo: r.taskIds.length ? () => void app.attempt(async () => app.setState(await api<State>('POST', '/tasks/undo-add', { taskIds: r.taskIds }))) : undefined });
 }
 
 function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => void }) {
@@ -111,7 +111,7 @@ function Editor({ plan, setPlan }: { plan: PlanView; setPlan: (p: PlanView) => v
       app.setState({ focus: r.focus, today: r.today });
       setPlan(r.plan);
       void app.reloadCatalog();
-      announce(app, r.receipt);
+      announce(app, r.receipt, mode === 'queue');
       if (mode === 'start') location.hash = '#/';
     } catch (e) {
       // A refused command stored nothing, but a changed request needs a new ID.

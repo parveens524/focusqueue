@@ -8,7 +8,10 @@ import { boosting, label, matchInterview, minutesLeft, windowOf, type Interview,
 import { categories, type Category } from './tasks.ts';
 import { DAY, HOUR, endOfDay, humanDuration, localDate, localTime } from './time.ts';
 
-export interface Scope { areaId?: number; categoryId?: number; goalId?: number }
+export interface Scope { areaId?: number; categoryId?: number; goalId?: number; day?: boolean }
+
+/** The tasks picked for one date. A skipped plan has no tasks, and only records that it was offered. */
+export interface DayPlan { date: string; minutes: number | null; taskIds: number[] | null }
 
 export type ExcludedGroup = 'waiting' | 'blocked' | 'filtered' | 'paused' | 'unestimated' | 'skipped' | 'shelved';
 
@@ -20,11 +23,17 @@ export interface Focus {
   current_id: number | null; pin_id: number | null; scope: Scope; selection: number[] | null;
   max_minutes: number | null; show_unestimated: number; skipped_id: number | null; suspended: number;
   reason: string | null; notice: string | null; revision: number;
+  /** Today's plan, or null once its date has passed. */
+  day: DayPlan | null;
 }
 
 export function readFocus(ctx: Ctx): Focus {
   const f = ctx.db.get('SELECT * FROM focus WHERE id = 1')!;
-  return { ...f, scope: json<Scope>(f.scope, {}), selection: json<number[] | null>(f.selection, null) } as Focus;
+  const plan = ctx.getValue<DayPlan>('dayPlan');
+  const day = plan?.date === ctx.today() ? plan : null;
+  const scope = json<Scope>(f.scope, {});
+  // Yesterday's plan must not keep filtering today.
+  return { ...f, day, scope: scope.day && !day?.taskIds ? {} : scope, selection: json<number[] | null>(f.selection, null) } as Focus;
 }
 
 export function effectivePriority(t: Row, c: Category, now: number): { value: Priority; source: string } {
@@ -35,8 +44,9 @@ export function effectivePriority(t: Row, c: Category, now: number): { value: Pr
   return { value: 'normal', source: 'default' };
 }
 
-export function inScope(t: Row, c: Category, f: Pick<Focus, 'scope' | 'selection'>): boolean {
+export function inScope(t: Row, c: Category, f: Pick<Focus, 'scope' | 'selection' | 'day'>): boolean {
   if (f.selection) return f.selection.includes(t.id);
+  if (f.scope.day) return !!f.day?.taskIds?.includes(t.id);
   if (f.scope.areaId && c.areaId !== f.scope.areaId) return false;
   if (f.scope.categoryId && c.id !== f.scope.categoryId) return false;
   if (f.scope.goalId && t.goal_id !== f.scope.goalId) return false;
@@ -80,7 +90,7 @@ export function rank(ctx: Ctx, focus: Focus = readFocus(ctx)): Ranking {
       out(t, 'blocked', dead ? `Prerequisite “${dead.title}” was ${dead.status}. Remove or replace it.` : `Needs “${pre[0]!.title}” first${pre[0]!.shelved ? ', which is not in your queue' : ''}`);
       continue;
     }
-    if (!inScope(t, c, focus)) { out(t, 'filtered', focus.selection ? 'Outside your current selection' : 'Hidden by the current scope'); continue; }
+    if (!inScope(t, c, focus)) { out(t, 'filtered', focus.selection ? 'Outside your current selection' : focus.scope.day ? 'Not in today’s plan' : 'Hidden by the current scope'); continue; }
     const until = Math.max(t.available_at ?? 0, t.snooze_until ?? 0);
     if (until > now) {
       out(t, 'waiting', `Waiting until ${localDate(until, zone) === today ? '' : `${localDate(until, zone)} `}${localTime(until, zone)}`, until);

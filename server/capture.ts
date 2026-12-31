@@ -1,7 +1,7 @@
 /** F1: one-step capture and the small set of priority, scope and selection commands. */
 import { AppError, Ctx, hasPhrase, json, normalize, type Priority } from './context.ts';
 import type { Row } from './db.ts';
-import { reconcile, viewFocus } from './focus.ts';
+import { joinDay, reconcile, viewFocus } from './focus.ts';
 import { looksLikePlanning, parseQuick, parseRoutine, type QuickTask, type RoutineProposal } from './parse.ts';
 import { readFocus, type Scope } from './selection.ts';
 import { categories, createTask, findDuplicate, getTask, patchCategory, requireCategory, viewTask } from './tasks.ts';
@@ -15,7 +15,7 @@ export type AppCommand =
   | { type: 'selection'; taskIds: number[]; startId: number | null; label: string };
 
 export type CaptureResult =
-  | { kind: 'task'; captureId: number; task: Row; interpreted: string[]; queuedNext: boolean }
+  | { kind: 'task'; captureId: number; task: Row; interpreted: string[]; queuedNext: boolean; outsidePlan: boolean }
   | { kind: 'confirm'; captureId: number; proposal: QuickTask; questions: string[] }
   | { kind: 'duplicate'; captureId: number; proposal: QuickTask; existing: Row }
   | { kind: 'routine'; captureId: number; proposal: RoutineProposal }
@@ -87,10 +87,11 @@ function interpret(ctx: Ctx, row: Row, text: string, input: CaptureInput): Captu
       doneWhen: input.fields?.doneWhen, notes: input.fields?.notes,
     });
   }
+  const outsidePlan = joinDay(ctx, getTask(ctx, id));
   const before = readFocus(ctx).current_id;
   reconcile(ctx);
   const interpreted = describeTask(ctx, q, cats.find((x) => x.id === categoryId)!.path);
-  return { kind: 'task', captureId, task: viewTask(ctx, getTask(ctx, id), cats), interpreted, queuedNext: before !== null && viewFocus(ctx).next?.id === id };
+  return { kind: 'task', captureId, task: viewTask(ctx, getTask(ctx, id), cats), interpreted, queuedNext: before !== null && viewFocus(ctx).next?.id === id, outsidePlan };
 }
 
 function describeTask(ctx: Ctx, q: QuickTask, path: string): string[] {

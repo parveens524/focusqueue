@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, newId, type AppCommand, type CaptureResult, type State } from './api.ts';
 import { CategorySelect, DateTime, Dialog, Field, PrioritySelect, useApp } from './ui.tsx';
+import { OUTSIDE } from './move.ts';
 import { RoutineForm } from './Settings.tsx';
 
 /** Plans the user just asked for by topic. Reloading a plan page must never bill a second request. */
@@ -52,7 +53,7 @@ export function Capture() {
       setPending(null);
       const id = r.task.id;
       app.toast({
-        text: `${r.queuedNext ? 'Queued next' : 'Saved'}: ${r.task.title} · ${r.interpreted.join(' · ')}`,
+        text: `${r.queuedNext ? 'Queued next' : 'Saved'}: ${r.task.title} · ${r.interpreted.join(' · ')}${r.outsidePlan ? `.${OUTSIDE}` : ''}`,
         undo: () => void app.attempt(async () => app.setState(await api<State>('POST', '/tasks/undo-add', { taskIds: [id] }))),
       });
     } else if (r.kind === 'planning') {
