@@ -64,10 +64,12 @@ export const listRoutines = (ctx: Ctx) => ctx.db.all('SELECT * FROM routine ORDE
 }));
 
 function occurrence(ctx: Ctx, r: Row, date: string): number {
+  // Steps written on one occurrence carry over to the next.
+  const last = ctx.db.get('SELECT checklist FROM task WHERE routine_id = ? ORDER BY id DESC LIMIT 1', r.id);
   return createTask(ctx, {
     title: r.title, doneWhen: r.duration ? `Finish the planned ${r.duration} minutes` : 'The routine is done',
     categoryId: r.category_id, estimate: r.duration, availableAt: toInstant(date, r.start_time, r.zone),
-    dueAt: r.deadline_time ? toInstant(date, r.deadline_time, r.zone) : null, routineId: r.id, scheduledDate: date,
+    dueAt: r.deadline_time ? toInstant(date, r.deadline_time, r.zone) : null, routineId: r.id, scheduledDate: date, checklist: json<string[]>(last?.checklist, []),
   });
 }
 

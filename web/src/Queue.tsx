@@ -3,7 +3,7 @@ import { api, type Priority, type QueueView } from './api.ts';
 import { startSelection } from './Capture.tsx';
 import { addToday, moveTopics } from './move.ts';
 import { HiddenDeadlines } from './Focus.tsx';
-import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatWhen, PRIORITY_LABEL, PrioritySelect, useApp } from './ui.tsx';
+import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatWhen, PRIORITY_LABEL, PrioritySelect, StepFields, useApp } from './ui.tsx';
 import { endOfDay } from '../../server/time.ts';
 
 type Task = QueueView['eligible'][number] | QueueView['excluded'][number];
@@ -180,6 +180,7 @@ export function TaskDialog({ id, tasks = [], onClose }: { id: number; tasks?: { 
     await api('PATCH', `/tasks/${id}`, {
       revision: t.revision, title: form.title, description: form.description, doneWhen: form.doneWhen, categoryId: form.categoryId, priority: form.priority as Priority | null,
       estimate: form.estimate, notes: form.notes, artifact: form.artifact, prerequisites: form.prerequisites,
+      checklist: form.checklist,
       ...(form.availableAt !== t.availableAt ? { availableAt: form.availableAt } : {}), ...(form.dueAt !== t.dueAt ? { dueAt: form.dueAt } : {}),
     });
     if (form.followChange) await api('PATCH', `/tasks/${id}/follow-up`, { follow: form.followChange });
@@ -191,6 +192,7 @@ export function TaskDialog({ id, tasks = [], onClose }: { id: number; tasks?: { 
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {t.status === 'open' && <>
           <Field label="Task"><input required value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+          <StepFields about={t} value={t.checklist} onChange={(checklist) => set({ checklist })} />
           <Field label="Done when"><input value={form.doneWhen} onChange={(e) => set({ doneWhen: e.target.value })} /></Field>
           <div className="grid">
             <Field label="Category"><CategorySelect value={form.categoryId} onChange={(categoryId) => set({ categoryId })} /></Field>

@@ -14,6 +14,7 @@ scheduler, every minute ── startScheduler ───────────�
 | `db.ts`, `context.ts` | Schema, transactions, settings, injectable clock, idempotent commands, event log |
 | `tasks.ts` | Tasks, categories, dependencies, duplicates |
 | `selection.ts` | Ranks every open task and gives a reason for each one, eligible or not |
+| `steps.ts` | The Start, Do and Finish phases of a task's steps |
 | `dayplan.ts`, `fit.ts` | What could be done today, and what fits into the time there is |
 | `shelves.ts` | Which topics wait in their category and which are in the queue |
 | `focus.ts` | The current card and every action on it |

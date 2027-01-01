@@ -19,6 +19,8 @@ export interface DailyTarget {
   /** custom only: what the label actually means. Null until the user defines it. */
   definition: string | null;
   categoryId: number | null;
+  /** custom and reading only: what to do each day, in order. See steps.ts for the phases. */
+  steps?: string[];
   /** design only: may an empty slot create a card from the local catalog? */
   catalogApproved?: boolean;
 }
@@ -61,10 +63,14 @@ export const DEFAULT_SETTINGS: Settings = {
   backup: { daily: true, keep: 7 },
   daily: [
     { id: 'rds', label: 'RDS', minutes: 15, enabled: true, kind: 'custom', definition: null, categoryId: null },
-    { id: 'dsa', label: 'DSA problem', minutes: 45, enabled: true, kind: 'custom', definition: 'replace this with today’s problem', categoryId: null },
+    { id: 'dsa', label: 'DSA problem', minutes: 45, enabled: true, kind: 'custom', definition: 'replace this with today’s problem', categoryId: null,
+      steps: ['Start: Go to https://www.geeksforgeeks.org/problem-of-the-day?utm_source=practice_header&utm_medium=practice', 'Start: Read the problem and its examples',
+        'Work out the approach', 'Write the code in the GeeksforGeeks editor', 'Run the examples', 'Submit it',
+        'Finish: Open the terminal and go to your practice folder', 'Finish: Run `claude`', 'Finish: Share the code and a description of it', 'Finish: Raise a PR to GitHub'] },
     { id: 'design', label: 'System design', minutes: 30, enabled: true, kind: 'design', definition: null, categoryId: null, catalogApproved: false },
     { id: 'topics', label: 'Topic study', minutes: 30, enabled: true, kind: 'topic', definition: null, categoryId: null },
-    { id: 'reading', label: 'Engineering reading', minutes: 15, enabled: true, kind: 'reading', definition: null, categoryId: null },
+    { id: 'reading', label: 'Engineering reading', minutes: 15, enabled: true, kind: 'reading', definition: null, categoryId: null,
+      steps: ['Start: Open the article and choose what to read', 'Read it', 'Finish: Write one takeaway in Notes'] },
   ],
   reading: {
     topics: ['reliability', 'distributed systems', 'databases', 'scaling'],
@@ -114,7 +120,8 @@ export class Ctx {
       if (r.key in s) s[r.key] = JSON.parse(r.value);
     }
     const out = s as unknown as Settings;
-    // Targets added by a newer version join the saved list.
+    // Targets and steps added by a newer version join the saved list.
+    for (const t of out.daily) t.steps ??= structuredClone(DEFAULT_SETTINGS.daily.find((d) => d.id === t.id)?.steps ?? []);
     out.daily.push(...structuredClone(DEFAULT_SETTINGS.daily.filter((d) => !out.daily.some((t) => t.id === d.id))));
     return out;
   }

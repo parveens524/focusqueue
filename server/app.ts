@@ -37,6 +37,7 @@ const follow = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('series'), gaps: z.array(z.number().int().min(1).max(730)).min(1).max(12) }),
 ]);
 const scope = z.object({ areaId: id.optional(), categoryId: id.optional(), goalId: id.optional(), day: z.boolean().optional() });
+const steps = z.array(str(400).trim().min(1)).max(30);
 const currentChoice = z.enum(['keep', 'switch']).optional();
 const openTasks = z.union([id, z.literal('pause')]).optional();
 
@@ -60,7 +61,7 @@ const Body = {
   }),
   selection: z.object({ taskIds: z.array(id).min(1).max(500), startId: id.optional(), current: currentChoice, revision: z.number().int(), commandId: command }),
   task: z.object({
-    revision: z.number().int(), title: str(300).optional(), description: str(8000).optional(), doneWhen: str().optional(), categoryId: id.optional(),
+    revision: z.number().int(), title: str(300).optional(), checklist: steps.optional(), description: str(8000).optional(), doneWhen: str().optional(), categoryId: id.optional(),
     priority: priority.nullable().optional(), estimate: minutes.nullable().optional(), availableAt: instant.nullable().optional(), dueAt: instant.nullable().optional(),
     blockReason: str().nullable().optional(), notes: str(20000).optional(), artifact: str(2000).optional(), position: z.number().int().optional(),
     prerequisites: z.array(id).max(50).optional(), tags: z.array(str(60)).max(20).optional(),
@@ -97,7 +98,7 @@ const Body = {
       sources: z.array(z.object({ name: str(80).min(1), url: str(500), feedUrl: str(500).nullable(), enabled: z.boolean(), verifiedAt: z.number().nullable(), note: str() })).max(30),
     }),
   }).partial(),
-  target: z.object({ definition: str(200).nullable(), categoryId: id.nullable(), minutes, enabled: z.boolean(), label: str(60).min(1), catalogApproved: z.boolean() }).partial(),
+  target: z.object({ definition: str(200).nullable(), categoryId: id.nullable(), minutes, enabled: z.boolean(), label: str(60).min(1), catalogApproved: z.boolean(), steps }).partial(),
 };
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AreaRow, type Article, type Category, type DailyView, type Interview, type Routine, type Settings as S, type State } from './api.ts';
 import { ZoneInput } from './Setup.tsx';
-import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, useApp } from './ui.tsx';
+import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, StepFields, useApp } from './ui.tsx';
 
 const TABS = { areas: 'Areas', routines: 'Routines', interviews: 'Interviews', daily: 'Daily targets', reading: 'Reading', claude: 'Claude', general: 'General', backups: 'Backups' } as const;
 type Tab = keyof typeof TABS;
@@ -257,6 +257,7 @@ function Daily() {
             <Field label={`What does ${t.label} mean?`} hint="No task is created until you say."><input defaultValue={t.definition ?? ''} placeholder="For example: review one database topic" onBlur={(e) => { if (e.target.value !== (t.definition ?? '')) void save(t.id, { definition: e.target.value.trim() || null }); }} /></Field>
             <Field label="Category"><CategorySelect value={t.categoryId} empty={t.id === 'dsa' ? 'DSA' : 'Inbox'} onChange={(categoryId) => void save(t.id, { categoryId })} /></Field>
           </>}
+          {(t.kind === 'custom' || t.kind === 'reading') && <StepFields about={{ category: t.label, title: t.definition ?? '' }} value={t.steps ?? []} onLeave={(steps) => { if (JSON.stringify(steps) !== JSON.stringify(t.steps ?? [])) void save(t.id, { steps }); }} />}
           {t.kind === 'design' && <label className="check"><input type="checkbox" checked={!!t.catalogApproved} onChange={(e) => void save(t.id, { catalogApproved: e.target.checked })} /> When nothing is queued, add an exercise from the local catalog</label>}
           {t.kind === 'topic' && <p className="small muted">Takes the next ready card from the topics you added.</p>}
           {t.kind === 'reading' && <p className="small"><a href="#/settings/reading">Choose sources and topics</a></p>}

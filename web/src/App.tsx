@@ -14,6 +14,9 @@ import { Context, Dialog, type AppContext, type Confirmation, type Toast } from 
 
 const route = () => location.hash.replace(/^#\/?/, '').split('/');
 
+const OFFERED = 'focusqueue-plan-offered';
+const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+
 export function App() {
   const [state, setState] = useState<State | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -51,13 +54,16 @@ export function App() {
   useEffect(() => { document.getElementById('main')?.scrollTo(0, 0); }, [place]);
 
   // The first visit of a day starts with its plan. It is offered once, so Focus stays reachable.
-  const offered = useRef('');
   const day = state?.focus.day;
   const home = !path[0];
+  const offered = useRef(stored(OFFERED));
   useEffect(() => {
-    if (!home || !day?.offer || offered.current === day.date) return;
+    if (!day || offered.current === day.date) return;
+    // Someone who began elsewhere, such as starting a task from the queue, is not sent to the plan.
+    if (home && !day.offer) return;
     offered.current = day.date;
-    location.replace('#/day');
+    try { localStorage.setItem(OFFERED, day.date); } catch { /* Private windows can refuse storage. */ }
+    if (home) location.replace('#/day');
   }, [home, day?.offer, day?.date]);
 
   // Wake exactly when the next waiting task is released.

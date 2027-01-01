@@ -12,6 +12,7 @@ A local-first, single-user task manager. React interface, Fastify server, SQLite
 | Request | Mode |
 |---|---|
 | Save a task | `modes/capture.md` |
+| Break a task into small steps | `modes/steps.md` |
 | Break down a goal | `modes/plan.md` |
 | What now, start, done, later | `modes/focus.md` |
 | Practice a due review | `modes/review.md` |

@@ -16,6 +16,9 @@ const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
   done [--notes "..."] [--outcome recalled|helped|failed]
   later [15m|1h|tomorrow]       Bring the current task back later
   capture "text" [--as task|planning]
+  steps <id|current|daily:dsa>  Show the steps of a task, and suggested ones
+  steps <id|...> "A" "B"        Set them, in order. Begin one with
+                                "Start:" or "Finish:" to place it in that phase
   queue                         Ready tasks and why the others are not
   topics ["Area/Name"]          Topics kept in each category, with their task IDs
   topics "Area/Name" add "A" "B"  Add topics to a category without queueing them
@@ -62,10 +65,11 @@ const plans = await import('./server/plans.ts');
 const history = await import('./server/history.ts');
 const { listReviews } = await import('./server/reviews.ts');
 const { addTopics, viewShelves } = await import('./server/shelves.ts');
-const { categories, createCategory, ensureInbox, findCategory } = await import('./server/tasks.ts');
+const { categories, createCategory, ensureInbox, findCategory, getTask, patchTask, viewTask } = await import('./server/tasks.ts');
 const backups = await import('./server/backup.ts');
 const { planPayload } = await import('./server/ai.ts');
-const { reconcileDaily } = await import('./server/daily.ts');
+const { defineTarget, reconcileDaily } = await import('./server/daily.ts');
+const { suggestSteps } = await import('./server/steps.ts');
 const { isDate, localDate, localTime } = await import('./server/time.ts');
 
 const dataDir = getDataDir();
@@ -80,7 +84,7 @@ function showFocus(message) {
   const f = focus.viewFocus(ctx);
   const t = f.current;
   print(f, [message, t
-    ? [`${t.running ? 'Working on' : 'Now'}: ${t.title}`, `  ${t.area} / ${t.category}${t.estimate ? `, ${t.estimate} min` : ''}`, t.doneWhen && `  Done when: ${t.doneWhen}`, `  Why now: ${t.reason}`].filter(Boolean).join('\n')
+    ? [`${t.running ? 'Working on' : 'Now'}: ${t.title}`, `  ${t.area} / ${t.category}${t.estimate ? `, ${t.estimate} min` : ''}`, ...t.checklist.map((s, n) => `  ${n + 1}. ${s}`), t.doneWhen && `  Done when: ${t.doneWhen}`, `  Why now: ${t.reason}`].filter(Boolean).join('\n')
     : f.nextRelease ? `Nothing is ready. Next: “${f.nextRelease.title}” at ${when(f.nextRelease.at)}` : `No current task (${f.state.replace('_', ' ')})`].filter(Boolean).join('\n'));
 }
 function act(action, options = {}) {
@@ -109,6 +113,22 @@ const commands = {
   start: () => act('start'), pause: () => act('pause'), skip: () => act('skip'),
   done: () => act('done', { ...(o.notes ? { notes: o.notes } : {}), ...(o.outcome ? { outcome: o.outcome } : {}) }),
   later: () => act('later', { preset: ['15m', '1h', 'tomorrow'].includes(rest[0] ?? '1h') ? rest[0] ?? '1h' : fail('Use 15m, 1h or tomorrow') }),
+  steps() {
+    const [which, ...steps] = rest;
+    const list = (title, checklist, suggested) => print({ title, checklist, suggested }, [title, ...(checklist.length ? checklist.map((s, n) => `  ${n + 1}. ${s}`) : ['  No steps yet']),
+      ...(suggested ? ['Suggested:', ...suggested.steps.map((s) => `  - ${s}`), ...suggested.asks.map((a) => `  Ask for {${a.name}}: ${a.label}`)] : [])].join('\n'));
+    if (which?.startsWith('daily:')) {
+      const find = () => ctx.settings.daily.find((t) => t.id === which.slice(6) && ['custom', 'reading'].includes(t.kind)) ?? fail('Use daily:rds, daily:dsa or daily:reading');
+      const target = find();
+      if (steps.length) defineTarget(ctx, target.id, { steps: steps.map((s) => s.trim()).filter(Boolean) });
+      return list(`${target.label}, every day`, find().steps ?? [], steps.length ? null : suggestSteps(target.label, target.definition ?? ''));
+    }
+    const id = which === 'current' ? focus.viewFocus(ctx).current?.id ?? fail('There is no current task') : Number(which);
+    if (!Number.isInteger(id) || id < 1 || steps.some((s) => !s.trim())) fail('Pass a task ID, “current” or “daily:dsa”, then each step in quotes');
+    if (!steps.length) { const t = viewTask(ctx, getTask(ctx, id)); return list(t.title, t.checklist, suggestSteps(t.category, t.title)); }
+    const t = patchTask(ctx, id, getTask(ctx, id).revision, { checklist: steps.map((s) => s.trim()) });
+    list(t.title, t.checklist, null);
+  },
   capture() {
     if (!rest.length) fail('Pass the text to capture');
     if (o.as && !['task', 'planning'].includes(o.as)) fail('--as takes task or planning');

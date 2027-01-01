@@ -129,7 +129,7 @@ export function findDuplicate(ctx: Ctx, title: string, categoryId: number, dateO
 export interface TaskPatch {
   title?: string; description?: string; doneWhen?: string; categoryId?: number; priority?: Priority | null; estimate?: number | null;
   availableAt?: number | null; dueAt?: number | null; blockReason?: string | null; notes?: string; artifact?: string;
-  position?: number; prerequisites?: number[]; tags?: string[];
+  position?: number; prerequisites?: number[]; tags?: string[]; checklist?: string[];
 }
 
 export function patchTask(ctx: Ctx, id: number, revision: number, patch: TaskPatch): Row {
@@ -156,6 +156,7 @@ export function patchTask(ctx: Ctx, id: number, revision: number, patch: TaskPat
     if (patch.artifact !== undefined) row.artifact = patch.artifact;
     if (patch.position !== undefined) row.position = patch.position;
     if (patch.tags !== undefined) row.tags = JSON.stringify(patch.tags);
+    if (patch.checklist !== undefined) row.checklist = JSON.stringify(patch.checklist);
     const due = patch.dueAt !== undefined ? patch.dueAt : t.due_at;
     const available = patch.availableAt !== undefined ? patch.availableAt : t.available_at;
     if (due && available && due < available) throw new AppError(422, 'due_before_available', 'The deadline is before the task becomes available');
