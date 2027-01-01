@@ -105,6 +105,14 @@ input.plain:hover, input.plain:focus { border-color: var(--edge); }
 .card-head a { color: var(--a); }
 .card-top { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); } .place { color: var(--a); font-weight: 500; }
 .lead { max-width: 54ch; font-size: 1.0625rem; line-height: 1.6; color: var(--muted); text-wrap: pretty; }
+/* A long list of steps must not push Start and Done out of view. */
+@media (min-width: 641px) { .card-act { position: sticky; bottom: -14px; z-index: 1; padding-block: 10px 24px; margin-bottom: -14px; background: inherit; }
+  .card.open .dial, .card-in:has(.many) .dial { align-self: flex-end; } }
+.progress { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; font-variant-numeric: tabular-nums; } .progress > [role] { flex: 1; max-width: 320px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--rule); } .progress > [role] > span { display: block; height: 100%; border-radius: 4px; background: var(--a); transition: width .2s; }
+.steps.many .step { min-height: 34px; } .steps.many .phase-name { padding-top: 5px; } .step code, .suggestion code { padding: 2px 6px; border-radius: 6px; background: var(--rule); font-size: .9em; overflow-wrap: anywhere; } .copy { font-size: .875rem; }
+.suggestion { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; } .suggestion ol { margin: 0; padding-left: 1.5rem; line-height: 1.7; }
+.phase { display: grid; grid-template-columns: 64px 1fr; } .phase-name { padding-top: 10px; color: var(--a); }
+.step-fields { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; } .step-fields legend { padding: 0 0 6px; } .step-fields textarea { field-sizing: content; max-height: 11rem; }
 .step { display: flex; align-items: center; gap: 14px; min-height: 44px; cursor: pointer; } .step.ticked { color: var(--muted); text-decoration: line-through; }
 .done-when { color: var(--muted); } .done-when strong { color: var(--ink); }
 .dial { flex: none; position: relative; width: clamp(168px, min(28vw, 42vh), 360px); aspect-ratio: 1; }
@@ -195,7 +203,7 @@ dialog::backdrop { background: rgb(29 36 51 / .4); }
 @media (max-width: 640px) {
   .top nav { order: 3; width: 100%; justify-content: space-between; } .wide-only { display: none !important; }
   .page { padding-top: 4px; padding-bottom: 6px; } .focus { gap: 10px; } .day { gap: 6px; min-height: 0; } .targets { justify-content: flex-start; gap: 0 14px; font-size: .875rem; } .targets li { gap: 6px; } .ring { transform: scale(.8); }
-  .card { gap: 10px; padding: 12px 20px 4px; } .card.idle { padding: 24px 20px; } .card-in, .card-text { gap: 10px; } .card h1 { font-size: 27px; } .card .lead { font-size: 15px; line-height: 1.45; } .step { min-height: 38px; }
+  .card { gap: 10px; padding: 12px 20px 4px; } .card.idle { padding: 24px 20px; } .card-in, .card-text { gap: 10px; } .card h1 { font-size: 27px; } .card .lead { font-size: 15px; line-height: 1.45; } .step { min-height: 38px; } .phase { grid-template-columns: 52px 1fr; } .phase-name { padding-top: 7px; font-size: 15px; }
   .dial { width: 110px; } .clock, .clock.long { font-size: 29px; } .clock.long { font-size: 21px; } .pace { max-width: 64px; font-size: 12px; line-height: 1.15; } .card.open .dial { display: none; }
   .card .big { min-height: 44px; } .card-act { gap: 0 16px; } .quiets { width: 100%; justify-content: space-between; gap: 0 10px; }
   .plan-day { gap: 12px; } .plan-row { gap: 12px; font-size: 15px; line-height: 1.35; } .plan-go { position: sticky; bottom: -6px; padding: 8px 0; background: var(--page); }

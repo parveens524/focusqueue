@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { byPhase, fillSteps, PHASES, stepLines, suggestSteps, toList, type Phase } from '../../server/steps.ts';
 import type { Action, ActionOptions, Catalog, Follow, Priority, State } from './api.ts';
 import { localDate, localTime, toInstant } from '../../server/time.ts';
 
@@ -115,6 +116,74 @@ export const Empty = ({ children }: { children: ReactNode }) => <p className="em
 
 export function safeLink(s: string): string | null {
   try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; }
+}
+const PHASE_HELP: Record<Phase, { label: string; example: string }> = {
+  Start: { label: 'To start', example: 'Go to https://…' },
+  Do: { label: 'The work', example: 'Solve the problem' },
+  Finish: { label: 'To finish', example: 'Raise a PR to GitHub' },
+};
+
+const ANSWERS = 'focusqueue-step-answers';
+const answersFor = (category: string): Record<string, string> => { try { return JSON.parse(localStorage.getItem(ANSWERS) ?? '{}')[category] ?? {}; } catch { return {}; } };
+
+/** Offers small steps for this kind of task, and asks for the details they need. */
+function Suggestion({ category, title, use, close }: { category: string; title: string; use: (steps: string[]) => void; close?: () => void }) {
+  const { asks, steps } = suggestSteps(category, title);
+  const [answers, setAnswers] = useState(() => answersFor(category));
+  const filled = fillSteps(steps, answers);
+  const accept = () => {
+    try { localStorage.setItem(ANSWERS, JSON.stringify({ ...JSON.parse(localStorage.getItem(ANSWERS) ?? '{}'), [category]: answers })); } catch { /* Private windows can refuse storage. */ }
+    use(filled);
+  };
+  return (
+    <div className="suggestion" role="group" aria-label="Suggested steps">
+      {asks.map((a, n) => <label key={a.name} className="field"><span>{a.label} <span className="muted">Leave it empty to skip that step.</span></span>
+        <input autoFocus={n === 0} value={answers[a.name] ?? ''} placeholder={a.example} onChange={(e) => setAnswers({ ...answers, [a.name]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); accept(); } }} /></label>)}
+      <ol>{filled.map((s, n) => <li key={n}><Linked text={s.replace(/^(Start|Finish): /, '')} /></li>)}</ol>
+      <div className="row"><button type="button" className="primary" autoFocus={!asks.length} onClick={accept}>Use these steps</button>{close && <button type="button" onClick={close}>Write my own</button>}</div>
+    </div>
+  );
+}
+
+const toText = (steps: string[]) => { const s = byPhase(steps); return { Start: s.Start.join('\n'), Do: s.Do.join('\n'), Finish: s.Finish.join('\n') }; };
+
+/** Edits steps in their three phases, one step per line. With none yet, it suggests some first. */
+export function StepFields({ value, about, onChange, onLeave, focus }: { value: string[]; about: { category: string; title: string }; onChange?: (steps: string[]) => void; onLeave?: (steps: string[]) => void; focus?: boolean }) {
+  const [text, setText] = useState(() => toText(value));
+  const [suggest, setSuggest] = useState(!!focus && !value.length);
+  const list = (t: typeof text) => toList({ Start: stepLines(t.Start), Do: stepLines(t.Do), Finish: stepLines(t.Finish) });
+  if (suggest) return <Suggestion {...about} close={() => setSuggest(false)} use={(steps) => { setText(toText(steps)); onChange?.(steps); onLeave?.(steps); setSuggest(false); }} />;
+  return (
+    <fieldset className="step-fields"><legend>Steps <span className="muted">One per line, as many as you need. Links become clickable, and `commands` get a Copy button.</span></legend>
+      {PHASES.map((p, n) => (
+        <label key={p} className="field"><span>{PHASE_HELP[p].label}</span>
+          <textarea rows={2} autoFocus={focus && n === 0} placeholder={PHASE_HELP[p].example} value={text[p]} onBlur={() => onLeave?.(list(text))}
+            onChange={(e) => { const next = { ...text, [p]: e.target.value }; setText(next); onChange?.(list(next)); }} /></label>
+      ))}
+      <div><button type="button" className="link" onClick={() => setSuggest(true)}>Suggest small steps</button></div>
+    </fieldset>
+  );
+}
+
+/** A command to paste elsewhere. */
+function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
+  return <><code>{text}</code> <button type="button" className="link copy" aria-label={copied ? 'Copied' : `Copy ${text}`} onClick={() => { navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}); }}>{copied ? 'Copied' : 'Copy'}</button></>;
+}
+
+/** Text with `commands` to copy, and its web addresses as short links. */
+export function Linked({ text }: { text: string }) {
+  return <>{text.split(/`([^`]+)`/).map((part, n) => (n % 2 ? <Command key={n} text={part} /> : <Links key={n} text={part} />))}</>;
+}
+function Links({ text }: { text: string }) {
+  return <>{text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).map((part, n) => {
+    const href = n % 2 ? safeLink(part) : null;
+    if (!href) return part;
+    const u = new URL(href);
+    const short = (u.host.replace(/^www\./, '') + u.pathname).replace(/\/$/, '');
+    return <a key={n} href={href} title={href} target="_blank" rel="noreferrer noopener">{short.length > 60 ? `${short.slice(0, 59)}…` : short}</a>;
+  })}</>;
 }
 export function LinkOrText({ value }: { value: string }) {
   const href = safeLink(value);

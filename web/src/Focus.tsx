@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type DailyView, type DayView, type Follow, type Interview, type QueueView, type State } from './api.ts';
-import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, hue, LinkOrText, place, safeLink, useApp } from './ui.tsx';
+import { DateTime, Dot, Field, FollowSelect, formatDate, formatWhen, hue, Linked, LinkOrText, place, safeLink, StepFields, useApp } from './ui.tsx';
 import { addToday, moveTopics } from './move.ts';
+import { byPhase, PHASES, toList } from '../../server/steps.ts';
 import { addDays, localDate, localTime, MINUTE } from '../../server/time.ts';
 
 export function Focus() {
@@ -127,9 +128,9 @@ function Dial({ spent, estimate, time, pace }: { spent: number; estimate: number
 }
 
 /** Ticked steps are a convenience for the card in front of you, so they stay in this browser. */
-function useTicks(taskId: number): [number[], (n: number) => void] {
+function useTicks(taskId: number): [string[], (step: string) => void] {
   const KEY = 'focusqueue-steps';
-  const [ticked, setTicked] = useState<number[]>(() => { try { const s = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return s[taskId] ?? []; } catch { return []; } });
+  const [ticked, setTicked] = useState<string[]>(() => { try { const s = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return s[taskId] ?? []; } catch { return []; } });
   return [ticked, (n) => {
     const next = ticked.includes(n) ? ticked.filter((x) => x !== n) : [...ticked, n];
     setTicked(next);
@@ -149,7 +150,7 @@ function Card() {
   const [notes, setNotes] = useState(t.notes as string);
   const [artifact, setArtifact] = useState(t.artifact as string);
   const [follow, setFollow] = useState<Follow | null>(null);
-  const [panel, setPanel] = useState<'later' | 'blocked' | 'waiting' | 'notes' | null>(null);
+  const [panel, setPanel] = useState<'later' | 'blocked' | 'waiting' | 'notes' | 'steps' | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [ticked, tick] = useTicks(t.id);
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
@@ -214,7 +215,8 @@ function Card() {
             {t.sourceUrl && safeLink(t.sourceUrl) && <p><a href={safeLink(t.sourceUrl)!} target="_blank" rel="noreferrer noopener">Open the article</a></p>}
           </div>
 
-          {!panel && t.checklist.length > 0 && <div>{t.checklist.map((s, n) => <label key={n} className={`step ${ticked.includes(n) ? 'ticked' : ''}`}><input type="checkbox" checked={ticked.includes(n)} onChange={() => tick(n)} />{s}</label>)}</div>}
+          {!panel && t.kind === 'task' && !t.checklist.length && <p className="ask">What are the small steps here? <button className="link" onClick={() => setPanel('steps')}>See suggested steps</button></p>}
+          {!panel && t.checklist.length > 0 && <StepList steps={t.checklist} ticked={ticked} tick={tick} />}
           {t.kind === 'review' && (revealed
             ? <div className="old"><p className="pre">{t.review?.sourceNotes || 'You saved no notes on the original.'}</p>{t.review?.sourceArtifact && <LinkOrText value={t.review.sourceArtifact} />}</div>
             : <p><button className="link" onClick={() => setRevealed(true)}>Reveal my earlier notes</button> <span className="muted">Try it from memory first.</span></p>)}
@@ -226,6 +228,7 @@ function Card() {
           {panel && <div onKeyDown={(e) => { if (e.key === 'Escape') { saveNotes(); setPanel(null); } }}>
             {panel === 'later' && <Later />}
             {panel === 'blocked' && <Blocked />}
+            {panel === 'steps' && <Steps close={() => setPanel(null)} />}
             {panel === 'waiting' && <Waiting finish={(date) => void finish({ outcome: 'waiting', date })} />}
             {panel === 'notes' && <div className="tray tall">
               {t.kind === 'task' && <div className="row"><span>When you finish</span><FollowSelect chips value={follow ?? t.follow} onChange={setFollow} /></div>}
@@ -254,6 +257,7 @@ function Card() {
           <button aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Not now</button>
           <button aria-expanded={panel === 'blocked'} onClick={() => toggle('blocked')}>Blocked</button>
           <a className="button" href="#/queue">Switch{extra(' task')}</a>
+          {t.kind === 'task' && <button aria-expanded={panel === 'steps'} onClick={() => toggle('steps')}>Steps</button>}
           <button aria-expanded={panel === 'notes'} onClick={() => toggle('notes')}>Notes{t.kind === 'task' && extra(' and follow-up')}</button>
         </div>
       </div>
@@ -281,6 +285,56 @@ function Later() {
       <button type="button" autoFocus onClick={() => void skipOnce(app)}>After the next task</button><button type="button" onClick={() => go({ preset: '15m' })}>In 15 min</button><button type="button" onClick={() => go({ preset: '1h' })}>In 1 hour</button><button type="button" onClick={() => go({ preset: 'tomorrow' })}>Tomorrow</button>
       <label className="inline">or at <DateTime zone={f.zone} value={until} onChange={setUntil} /></label>{until && <button className="primary">Set</button>}
       {t.kind === 'task' && !t.routineId && <button type="button" onClick={() => void moveTopics(app, [t.id], 'category', t.scenario?.title ?? t.title)}>Put back in {t.category}</button>}
+    </form>
+  );
+}
+
+/** Steps under their phase. Steps that are all plain work need no headings. */
+function StepList({ steps, ticked, tick }: { steps: string[]; ticked: string[]; tick: (step: string) => void }) {
+  const phases = byPhase(steps);
+  const plain = !phases.Start.length && !phases.Finish.length;
+  const done = steps.filter((s) => ticked.includes(s)).length;
+  return (
+    <div className={`steps ${steps.length > 6 ? 'many' : ''}`}>
+      <div className="progress"><span role="progressbar" aria-label="Steps done" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}><span style={{ width: `${done / steps.length * 100}%` }} /></span>
+        <span className="muted">{done === steps.length ? 'All steps done' : `${done} of ${steps.length} steps`}</span></div>
+      {PHASES.filter((p) => phases[p].length).map((p) => (
+      <div key={p} role="group" aria-label={plain ? 'Steps' : p} className={plain ? undefined : 'phase'}>
+        {!plain && <span className="phase-name" aria-hidden="true">{p}</span>}
+        <div>{phases[p].map((s, n) => {
+          const key = steps.find((x) => x === s || toList(byPhase([x]))[0] === toList({ Start: [], Do: [], Finish: [], [p]: [s] })[0])!;
+          const on = ticked.includes(key);
+          return <label key={n} className={`step ${on ? 'ticked' : ''}`}><input type="checkbox" checked={on} onChange={() => tick(key)} /><span><Linked text={s} /></span></label>;
+        })}</div>
+      </div>
+    ))}</div>
+  );
+}
+
+/** Steps for this card. A daily task can keep them for every day. */
+function Steps({ close }: { close: () => void }) {
+  const app = useApp();
+  const t = app.state.focus.current!;
+  const [steps, setSteps] = useState(t.checklist);
+  const [target, setTarget] = useState<{ id: string; label: string } | null>(null);
+  const [daily, setDaily] = useState(true);
+  useEffect(() => {
+    api<DailyView>('GET', '/daily-plan').then((d) => setTarget(d.slots.find((s) => s.taskId === t.id && (s.kind === 'custom' || s.kind === 'reading')) ?? null)).catch(() => {});
+  }, [t.id]);
+  const save = async () => {
+    const ok = await app.attempt(async () => {
+      if (target && daily) await api('PATCH', `/daily-plan/${target.id}`, { steps });
+      else await api('PATCH', `/tasks/${t.id}`, { revision: t.revision, checklist: steps });
+      await app.refresh();
+      return true;
+    });
+    if (ok) close();
+  };
+  return (
+    <form className="tray" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <StepFields focus about={t} value={t.checklist} onChange={setSteps} />
+      {target && <label className="check"><input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} /> Use these for {target.label} every day</label>}
+      <button className="primary">Save steps</button>
     </form>
   );
 }

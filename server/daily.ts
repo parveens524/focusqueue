@@ -65,6 +65,7 @@ export function reconcileDaily(ctx: Ctx): void {
         continue;
       }
       if (linked?.status === 'open' && !linked.shelved) {
+        if (target.kind === 'custom' || target.kind === 'reading') addSteps(ctx, linked.id, target);
         if (s!.status !== 'planned') setSlot(ctx, today, target.id, 'planned', linked.id, null);
         continue;
       }
@@ -91,6 +92,11 @@ const isTopicWork = (ctx: Ctx, t: Row): boolean =>
 
 const designCategory = (ctx: Ctx, t: DailyTarget): number | null => t.categoryId ?? findCategory(ctx, 'System design')?.id ?? null;
 
+/** An open daily task without steps of its own takes the target's. */
+const addSteps = (ctx: Ctx, id: number, target: DailyTarget) => {
+  if (target.steps?.length) ctx.db.run("UPDATE task SET checklist = ?, revision = revision + 1 WHERE id = ? AND checklist = '[]'", JSON.stringify(target.steps), id);
+};
+
 /** A daily target comes round again even if yesterday's was put back. */
 const toQueue = (ctx: Ctx, id: number) => ctx.db.run('UPDATE task SET shelved = 0, revision = revision + 1 WHERE id = ? AND shelved = 1', id);
 
@@ -103,12 +109,14 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
       title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: target.id === 'dsa' ? 'The solution passes, and its time and space complexity are written down' : `Spend ${target.minutes} minutes and note one result`,
       categoryId: target.categoryId ?? (target.id === 'dsa' ? findCategory(ctx, 'DSA')?.id : null) ?? ensureInbox(ctx), follow: { mode: 'none' },
     });
+    addSteps(ctx, id, target);
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
   if (target.kind === 'reading') {
     const carried = ctx.db.get("SELECT t.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' LIMIT 1");
     if (carried) {
       toQueue(ctx, carried.id);
+      addSteps(ctx, carried.id, target);
       return setSlot(ctx, today, target.id, 'planned', carried.id, null);
     }
     const a = pickArticle(ctx);
@@ -116,7 +124,7 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     const id = createTask(ctx, {
       title: `Read “${a.title}”`, estimate: target.minutes, sourceUrl: a.url, categoryId: target.categoryId ?? ensureInbox(ctx), tags: [a.topic],
       description: `${a.publisher}. If it is longer than ${target.minutes} minutes, choose one section and write down its name.`,
-      doneWhen: `Record one takeaway about ${a.topic} and how it would change something you are building`, relevance: `Matches your topic “${a.topic}”`, follow: { mode: 'none' },
+      doneWhen: `Record one takeaway about ${a.topic} and how it would change something you are building`, relevance: `Matches your topic “${a.topic}”`, follow: { mode: 'none' }, checklist: target.steps,
     });
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
@@ -197,11 +205,14 @@ export function viewDaily(ctx: Ctx) {
   };
 }
 
-export function defineTarget(ctx: Ctx, id: string, patch: Partial<Pick<DailyTarget, 'definition' | 'categoryId' | 'minutes' | 'enabled' | 'label' | 'catalogApproved'>>): void {
+export function defineTarget(ctx: Ctx, id: string, patch: Partial<Pick<DailyTarget, 'definition' | 'categoryId' | 'minutes' | 'enabled' | 'label' | 'catalogApproved' | 'steps'>>): void {
   const daily = ctx.settings.daily;
   const t = daily.find((x) => x.id === id);
   if (!t) throw new AppError(404, 'target_not_found', 'Daily target not found');
   Object.assign(t, patch);
   ctx.saveSettings({ daily });
+  if (patch.steps && (t.kind === 'custom' || t.kind === 'reading')) {
+    ctx.db.run("UPDATE task SET checklist = ?, revision = revision + 1 WHERE status = 'open' AND id = (SELECT task_id FROM daily_slot WHERE local_date = ? AND target = ?)", JSON.stringify(patch.steps), ctx.today(), id);
+  }
   reconcileDaily(ctx);
 }

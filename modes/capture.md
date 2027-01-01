@@ -7,5 +7,6 @@ Save one task.
    - `task`: report the title and what was understood.
    - `confirm`: ask the listed questions, then capture again with the answers in the text.
    - `duplicate`: say which open task matches. Add nothing.
+     Then offer steps with `modes/steps.md`. If the user gave steps, add them with `node fq.mjs steps <id> "<step>" "<step>"`. Use their steps and links as written. Put `Start: ` before a step that gets them going and `Finish: ` before one that wraps up.
    - `planning`: continue with `modes/plan.md` and the returned `captureId`.
    - `routine` or `command`: ask the user to confirm it in the app.
