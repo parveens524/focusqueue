@@ -97,17 +97,23 @@ const addSteps = (ctx: Ctx, id: number, target: DailyTarget) => {
   if (target.steps?.length) ctx.db.run("UPDATE task SET checklist = ?, revision = revision + 1 WHERE id = ? AND checklist = '[]'", JSON.stringify(target.steps), id);
 };
 
+const customCategory = (ctx: Ctx, t: DailyTarget): number | null => t.categoryId ?? (t.id === 'dsa' ? findCategory(ctx, 'DSA')?.id ?? null : null);
+
 /** A daily target comes round again even if yesterday's was put back. */
 const toQueue = (ctx: Ctx, id: number) => ctx.db.run('UPDATE task SET shelved = 0, revision = revision + 1 WHERE id = ? AND shelved = 1', id);
 
 function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Ranked[]): void {
   if (target.kind === 'custom') {
+    // A routine in the same category already covers this target today.
+    const category = customCategory(ctx, target);
+    const routine = category && ctx.db.get("SELECT id FROM task WHERE routine_id IS NOT NULL AND scheduled_date = ? AND category_id = ? AND status = 'open' ORDER BY id LIMIT 1", today, category);
+    if (routine) return setSlot(ctx, today, target.id, 'planned', routine.id, null);
     if (!target.definition) return setSlot(ctx, today, target.id, 'needs_definition', null, `What should “${target.label}” mean each day? Define it once.`);
     const open = ctx.db.get(`SELECT t.id FROM daily_slot s JOIN task t ON t.id = s.task_id WHERE s.target = ? AND t.status = 'open' ORDER BY s.local_date DESC LIMIT 1`, target.id);
     if (open) toQueue(ctx, open.id);
     const id = open?.id ?? createTask(ctx, {
       title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: target.id === 'dsa' ? 'The solution passes, and its time and space complexity are written down' : `Spend ${target.minutes} minutes and note one result`,
-      categoryId: target.categoryId ?? (target.id === 'dsa' ? findCategory(ctx, 'DSA')?.id : null) ?? ensureInbox(ctx), follow: { mode: 'none' },
+      categoryId: category ?? ensureInbox(ctx), follow: { mode: 'none' },
     });
     addSteps(ctx, id, target);
     return setSlot(ctx, today, target.id, 'planned', id, null);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { defineTarget, reconcileDaily } from '../server/daily.ts';
 import { getTask, patchTask, viewTask } from '../server/tasks.ts';
-import { reconcileRoutines, saveRoutine } from '../server/routines.ts';
+import { listRoutines, reconcileRoutines, saveRoutine } from '../server/routines.ts';
 import { byPhase, fillSteps, stepLines, suggestSteps, toList } from '../server/steps.ts';
 import { world, type World } from './helpers.ts';
 
@@ -68,4 +68,33 @@ test('suggestions follow the category, ask for details and leave out what was no
   assert.equal(filled.some((s) => s.includes('{') || s.startsWith('Start: Open')), false);
   assert.match(suggestSteps('Inbox', 'Reply to the recruiter').steps[0]!, /last message/);
   assert.equal(suggestSteps('Inbox', 'Tidy the shelf').steps.length, 6);
+});
+
+test('a routine holds its own steps, and today’s open task follows them', () => {
+  const w = world();
+  const base = { title: 'Yoga', categoryId: w.cat('Yoga'), days: [0, 1, 2, 3, 4, 5, 6], startTime: '07:00', duration: 20 };
+  const id = saveRoutine(w.ctx, null, { ...base, startDate: '2026-12-30', steps: ['Roll out the mat'] });
+  assert.equal(w.ctx.db.get('SELECT count(*) n FROM task WHERE routine_id = ?', id)!.n, 0);
+  w.at('2026-12-30', '08:00');
+  reconcileRoutines(w.ctx);
+  const task = () => viewTask(w.ctx, w.ctx.db.get('SELECT * FROM task WHERE routine_id = ? ORDER BY id DESC LIMIT 1', id)!);
+  assert.deepEqual([task().checklist, task().estimate], [['Roll out the mat'], 20]);
+  saveRoutine(w.ctx, id, { ...base, duration: 30, steps: ['Warm up', 'Stretch'] });
+  assert.deepEqual([task().checklist, task().estimate], [['Warm up', 'Stretch'], 30]);
+  saveRoutine(w.ctx, id, { ...base, duration: 30 });
+  assert.deepEqual(listRoutines(w.ctx)[0]!.steps, ['Warm up', 'Stretch'], 'leaving steps out keeps them');
+});
+
+test('a DSA routine fills the DSA target instead of adding a second task', () => {
+  const w = world();
+  saveRoutine(w.ctx, null, { title: 'Solve a DSA problem', categoryId: w.cat('DSA'), days: [0, 1, 2, 3, 4, 5, 6], startTime: '08:00', steps: ['Solve it'] });
+  const t = daily(w);
+  assert.deepEqual([t.title, t.checklist], ['Solve a DSA problem', ['Solve it']]);
+  assert.equal(w.ctx.db.get("SELECT count(*) n FROM task WHERE category_id = ? AND status = 'open'", w.cat('DSA'))!.n, 1);
+  w.do('end_day');
+  // The next day's target moves to that day's task, and the unfinished one is recorded as missed.
+  w.at('2026-12-30', '09:00');
+  reconcileRoutines(w.ctx);
+  const next = daily(w);
+  assert.deepEqual([next.id === t.id, next.scheduledDate], [false, '2026-12-30']);
 });

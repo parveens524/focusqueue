@@ -109,6 +109,11 @@ export function createTask(ctx: Ctx, t: NewTask): number {
   });
 }
 
+/** The steps every new task of a routine starts with. */
+export const routineSteps = (ctx: Ctx, id: number): string[] => ctx.getValue<string[]>(`routineSteps:${id}`)
+  ?? json<string[]>(ctx.db.get('SELECT checklist FROM task WHERE routine_id = ? ORDER BY id DESC LIMIT 1', id)?.checklist, []);
+export const setRoutineSteps = (ctx: Ctx, id: number, steps: string[]) => ctx.setValue(`routineSteps:${id}`, steps);
+
 /** Adds an edge, or throws without writing if it would close a cycle. */
 export function addDependency(ctx: Ctx, taskId: number, prereqId: number): void {
   if (taskId === prereqId) throw new AppError(422, 'dependency_cycle', 'A task cannot depend on itself');
@@ -156,7 +161,10 @@ export function patchTask(ctx: Ctx, id: number, revision: number, patch: TaskPat
     if (patch.artifact !== undefined) row.artifact = patch.artifact;
     if (patch.position !== undefined) row.position = patch.position;
     if (patch.tags !== undefined) row.tags = JSON.stringify(patch.tags);
-    if (patch.checklist !== undefined) row.checklist = JSON.stringify(patch.checklist);
+    if (patch.checklist !== undefined) {
+      row.checklist = JSON.stringify(patch.checklist);
+      if (t.routine_id) setRoutineSteps(ctx, t.routine_id, patch.checklist);
+    }
     const due = patch.dueAt !== undefined ? patch.dueAt : t.due_at;
     const available = patch.availableAt !== undefined ? patch.availableAt : t.available_at;
     if (due && available && due < available) throw new AppError(422, 'due_before_available', 'The deadline is before the task becomes available');

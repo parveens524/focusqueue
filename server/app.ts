@@ -78,7 +78,7 @@ const Body = {
   }).partial(),
   routine: z.object({
     title: str(300), categoryId: id, days: z.array(z.number().int().min(0).max(6)).min(1).max(7), startTime: time, duration: minutes.nullable().optional(),
-    deadlineTime: time.nullable().optional(), startDate: date.optional(), endDate: date.nullable().optional(), missedPolicy: z.enum(['expire', 'carry']).optional(), active: z.boolean().optional(),
+    deadlineTime: time.nullable().optional(), startDate: date.optional(), endDate: date.nullable().optional(), missedPolicy: z.enum(['expire', 'carry']).optional(), steps: steps.optional(), active: z.boolean().optional(),
   }),
   accept: z.object({
     keys: z.array(str(80)).max(40), mode: z.enum(['queue', 'start', 'category']).optional(), commandId: command,

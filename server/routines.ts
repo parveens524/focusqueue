@@ -1,12 +1,12 @@
 /** F5: recurring templates and their dated occurrences. */
 import { AppError, Ctx, json } from './context.ts';
 import type { Row } from './db.ts';
-import { createTask, requireCategory } from './tasks.ts';
+import { createTask, requireCategory, routineSteps, setRoutineSteps } from './tasks.ts';
 import { addDays, isDate, isTime, localDate, toInstant, weekday } from './time.ts';
 
 export interface RoutineInput {
   title: string; categoryId: number; days: number[]; startTime: string; duration?: number | null; deadlineTime?: string | null;
-  startDate?: string; endDate?: string | null; missedPolicy?: 'expire' | 'carry'; active?: boolean;
+  startDate?: string; endDate?: string | null; missedPolicy?: 'expire' | 'carry'; active?: boolean; steps?: string[];
 }
 
 /** Never look back further than this after a long downtime. */
@@ -52,6 +52,11 @@ export function saveRoutine(ctx: Ctx, id: number | null, input: RoutineInput): n
       // Editing the template changes future dates; days while it was paused are not "missed".
       if (!existing!.active && row.active) ctx.setValue(`routine:${id}`, addDays(ctx.today(), -1));
     }
+    if (r.steps) setRoutineSteps(ctx, id, r.steps);
+    // Today's open task follows its routine's steps and minutes. Other changes start with the next one.
+    const open = ctx.db.get("SELECT id FROM task WHERE routine_id = ? AND status = 'open' AND scheduled_date = ?", id, localDate(ctx.now(), existing?.zone ?? ctx.zone));
+    if (open && r.steps) ctx.db.run('UPDATE task SET checklist = ?, revision = revision + 1 WHERE id = ?', JSON.stringify(r.steps), open.id);
+    if (open && row.duration !== existing?.duration) ctx.db.run('UPDATE task SET estimate = ?, done_when = ?, revision = revision + 1 WHERE id = ?', row.duration, doneWhen(row.duration), open.id);
     reconcileRoutines(ctx);
     return id;
   });
@@ -60,16 +65,16 @@ export function saveRoutine(ctx: Ctx, id: number | null, input: RoutineInput): n
 export const listRoutines = (ctx: Ctx) => ctx.db.all('SELECT * FROM routine ORDER BY active DESC, start_time, id').map((r) => ({
   id: r.id as number, title: r.title as string, categoryId: r.category_id as number, days: json<number[]>(r.days, []), startTime: r.start_time as string,
   duration: r.duration as number | null, deadlineTime: r.deadline_time as string | null, startDate: r.start_date as string, endDate: r.end_date as string | null,
-  missedPolicy: r.missed_policy as 'expire' | 'carry', active: !!r.active,
+  missedPolicy: r.missed_policy as 'expire' | 'carry', active: !!r.active, steps: routineSteps(ctx, r.id),
 }));
 
+const doneWhen = (minutes: number | null) => (minutes ? `Finish the planned ${minutes} minutes` : 'The routine is done');
+
 function occurrence(ctx: Ctx, r: Row, date: string): number {
-  // Steps written on one occurrence carry over to the next.
-  const last = ctx.db.get('SELECT checklist FROM task WHERE routine_id = ? ORDER BY id DESC LIMIT 1', r.id);
   return createTask(ctx, {
-    title: r.title, doneWhen: r.duration ? `Finish the planned ${r.duration} minutes` : 'The routine is done',
+    title: r.title, doneWhen: doneWhen(r.duration),
     categoryId: r.category_id, estimate: r.duration, availableAt: toInstant(date, r.start_time, r.zone),
-    dueAt: r.deadline_time ? toInstant(date, r.deadline_time, r.zone) : null, routineId: r.id, scheduledDate: date, checklist: json<string[]>(last?.checklist, []),
+    dueAt: r.deadline_time ? toInstant(date, r.deadline_time, r.zone) : null, routineId: r.id, scheduledDate: date, checklist: routineSteps(ctx, r.id),
   });
 }
 
