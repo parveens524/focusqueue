@@ -1,21 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, newId, type ActionOptions, type Action, type Catalog, type State } from './api.ts';
 import { Capture } from './Capture.tsx';
-import { Categories } from './Categories.tsx';
+import { AddTopics, Categories } from './Categories.tsx';
 import { DayPlan } from './DayPlan.tsx';
-import { Focus } from './Focus.tsx';
+import { Editor } from './Editor.tsx';
+import { clock, Focus, useClock } from './Focus.tsx';
+import { places } from './move.ts';
 import { Plans } from './Plans.tsx';
 import { Queue } from './Queue.tsx';
 import { Reviews } from './Reviews.tsx';
 import { Settings } from './Settings.tsx';
 import { Setup } from './Setup.tsx';
 import { Today } from './Today.tsx';
-import { Context, Dialog, type AppContext, type Confirmation, type Toast } from './ui.tsx';
+import { Context, Dialog, hue, type AppContext, type Confirmation, type Toast, useApp } from './ui.tsx';
 
 const route = () => location.hash.replace(/^#\/?/, '').split('/');
 
 const OFFERED = 'focusqueue-plan-offered';
 const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+
+const decoded = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** The running timer, kept in view on every other screen. */
+function Running() {
+  const { state: { focus: f } } = useApp();
+  const t = f.current!;
+  const now = useClock(true);
+  return <a href="#/" className={`pill-now a-${hue(t.area)}`} title={`Back to ${t.title}`}><span className="sr-only">Back to the running task, </span><span className="dot" aria-hidden="true" />{clock(t.trackedMs + Math.max(0, now - f.now))}</a>;
+}
 
 export function App() {
   const [state, setState] = useState<State | null>(null);
@@ -51,7 +63,22 @@ export function App() {
 
   // The page scrolls inside the shell, so each screen has to start at its top.
   const place = path.join('/');
-  useEffect(() => { document.getElementById('main')?.scrollTo(0, 0); }, [place]);
+  useEffect(() => {
+    document.getElementById('main')?.scrollTo(0, 0);
+    // An older message would push the editor's Save button up.
+    if (place.startsWith('edit/')) setToast(null);
+  }, [place]);
+  // Saving an edit returns to the screen it was opened from.
+  if (path[0] !== 'edit') places.last = place;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const box = document.querySelector<HTMLTextAreaElement>('.dock textarea');
+      if (e.key === '/' && box && !(e.target as HTMLElement).closest('input, textarea, select, dialog')) { e.preventDefault(); box.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // The first visit of a day starts with its plan. It is offered once, so Focus stays reachable.
   const day = state?.focus.day;
@@ -119,11 +146,14 @@ export function App() {
   if (!app) return <main className="page center"><p className="empty">{offline ?? 'Loading…'}</p></main>;
   if (!app.state.focus.setupDone) return <Context.Provider value={app}><Setup /></Context.Provider>;
 
-  const [view = '', arg] = path;
+  const [view = '', arg, part = ''] = path;
+  const sub = part ? decoded(part) : null;
   const { focus, today } = app.state;
   const ended = focus.state === 'suspended';
-  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
-    : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'areas'} /> : <Focus />;
+  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} sub={sub} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
+    : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'day'} /> : view === 'edit' ? <Editor key={place} kind={arg ?? ''} id={part} /> : <Focus />;
+  const pill = !!focus.current?.running && view !== '';
+  const box = view === 'categories' && arg ? <AddTopics key={`${arg}/${part}`} id={Number(arg)} sub={sub} /> : view === 'edit' || view === 'settings' || (view === 'plans' && arg) ? null : <Capture tries={view === ''} />;
   const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{!!count && <span>{count}</span>}</a>;
   const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
   return (
@@ -133,26 +163,27 @@ export function App() {
         <a className="brand" href="#/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="9" /><path d="M11 6v5l3 2" /></svg>FocusQueue</a>
         <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('categories', 'Categories')}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
         <div className="top-day">
-          <span className="wide-only">{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>
-          <a href="#/day" aria-current={view === 'day' ? 'page' : undefined}>Plan day</a>
+          {pill ? <Running /> : <span className="wide-only">{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>}
+          <a href="#/day" className={pill ? 'wide-only' : undefined} aria-current={view === 'day' ? 'page' : undefined}>Plan day</a>
           <button disabled={busy} onClick={() => { location.hash = '#/'; void app.act(ended ? 'resume' : 'end_day'); }}>{ended ? 'Resume day' : 'End day'}</button>
         </div>
       </header>
       {offline && <p className="banner error" role="alert">{offline}</p>}
       <main id="main" tabIndex={-1} className={`page ${view}`}>{page}</main>
-      <div className="dock"><div className="dock-in">
+      <div className={`dock ${box || toast ? '' : 'bare'}`}><div className="dock-in">
         <div role="status">
           {toast && (
             <div className="toast">
               <span>{toast.text}</span>
               <div>
+                {toast.edit && <button className="undo" onClick={() => { location.hash = `#/edit/task/${toast.edit}`; setToast(null); }}>Edit steps</button>}
                 {toast.undo && <button className="undo" onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
                 <button onClick={() => setToast(null)}>Dismiss</button>
               </div>
             </div>
           )}
         </div>
-        <Capture />
+        {box}
       </div></div>
       {confirmation && (
         <Dialog title={confirmation.title} onClose={() => setConfirmation(null)}>

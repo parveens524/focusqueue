@@ -2,7 +2,7 @@
 import { AppError, Ctx } from './context.ts';
 import type { Row } from './db.ts';
 import { rank, readFocus } from './selection.ts';
-import { categories, createTask, findDuplicate, requireCategory } from './tasks.ts';
+import { categories, createTask, findDuplicate, requireCategory, subcategories } from './tasks.ts';
 
 /** Cards of one exercise are one topic. Any other task is a topic of its own. */
 export const topicKey = (t: Row): string => (t.scenario_id !== null && t.kind === 'task' ? `s${t.scenario_id}` : `t${t.id}`);
@@ -40,7 +40,7 @@ export function place(ctx: Ctx, rows: Row[], to: 'queue' | 'category'): void {
 const MAX_TOPICS = 100;
 
 /** One topic per line, kept exactly as written apart from list markers. */
-export function addTopics(ctx: Ctx, categoryId: number, text: string, commandId?: string): { taskIds: number[]; skipped: string[] } {
+export function addTopics(ctx: Ctx, categoryId: number, text: string, commandId?: string, sub: string | null = null): { taskIds: number[]; skipped: string[] } {
   return ctx.command(commandId, 'topics:add', () => {
     requireCategory(ctx, categoryId);
     const titles = text.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/, '').trim()).filter(Boolean);
@@ -54,13 +54,28 @@ export function addTopics(ctx: Ctx, categoryId: number, text: string, commandId?
       if (findDuplicate(ctx, title, categoryId)) skipped.push(title);
       else taskIds.push(createTask(ctx, { title, categoryId, position, shelved: true }));
     });
+    fileTopics(ctx, categoryId, taskIds.map((id) => `t${id}`), sub);
     return { taskIds, skipped };
+  });
+}
+
+/** Files topics under a subcategory, or back under none. */
+export function fileTopics(ctx: Ctx, categoryId: number, keys: string[], sub: string | null): void {
+  ctx.db.tx(() => {
+    const { names, of } = subcategories(ctx, categoryId);
+    if (sub !== null && !names.includes(sub)) throw new AppError(404, 'subcategory_not_found', 'Subcategory not found');
+    if (!names.length) return;
+    // Deleted rows can give their ID to a later task, so entries without a topic are dropped.
+    const live = new Set(ctx.db.all("SELECT * FROM task WHERE category_id = ? AND kind = 'task'", categoryId).map(topicKey));
+    const next = Object.fromEntries(Object.entries(of).filter(([key]) => live.has(key) && !keys.includes(key)));
+    if (sub !== null) for (const key of keys) if (live.has(key)) next[key] = sub;
+    ctx.setValue(`subcategories:${categoryId}`, { names, of: next });
   });
 }
 
 export interface Topic {
   key: string; title: string; taskIds: number[]; place: 'category' | 'queue' | 'done';
-  cards: number; done: number; minutes: number; dueAt: number | null; fixed: boolean; state: string | null;
+  cards: number; done: number; minutes: number; dueAt: number | null; fixed: boolean; state: string | null; sub: string | null;
 }
 
 /** Every live category with its topics, wherever they are kept. */
@@ -72,6 +87,7 @@ export function viewShelves(ctx: Ctx) {
     ORDER BY t.batch_at, t.position, t.id`);
   const byCategory = Map.groupBy(rows, (t) => t.category_id as number);
   return categories(ctx).filter((c) => !c.archived).map((c) => {
+    const { names, of } = subcategories(ctx, c.id);
     const topics = [...Map.groupBy(byCategory.get(c.id) ?? [], topicKey)].map(([key, cards]): Topic => {
       const open = cards.filter((t) => t.status === 'open');
       const queued = open.filter((t) => !t.shelved);
@@ -83,10 +99,11 @@ export function viewShelves(ctx: Ctx) {
         cards: cards.length, done: cards.length - open.length, minutes: open.reduce((n, t) => n + (t.estimate ?? 0), 0),
         dueAt: open.reduce<number | null>((d, t) => (t.due_at && (!d || t.due_at < d) ? t.due_at : d), null),
         fixed: open.some((t) => t.routine_id !== null),
+        sub: of[key] ?? null,
         state: working ? 'On your focus card' : !queued.length || ready ? null : why.get(queued[0]!.id)!,
       };
     });
     const at = (p: Topic['place']) => topics.filter((t) => t.place === p);
-    return { id: c.id, name: c.name, area: c.area, paused: c.paused, kept: at('category'), queued: at('queue'), done: at('done').reverse().slice(0, 50), doneCount: at('done').length };
+    return { id: c.id, name: c.name, area: c.area, paused: c.paused, subcategories: names, topics: topics.filter((t) => t.place !== 'done'), kept: at('category'), queued: at('queue'), done: at('done').reverse().slice(0, 50), doneCount: at('done').length };
   });
 }

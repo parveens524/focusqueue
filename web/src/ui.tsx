@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { byPhase, fillSteps, PHASES, stepLines, suggestSteps, toList, type Phase } from '../../server/steps.ts';
 import type { Action, ActionOptions, Catalog, Follow, Priority, State } from './api.ts';
 import { localDate, localTime, toInstant } from '../../server/time.ts';
 
-export interface Toast { text: string; undo?: () => void; tone?: 'error' }
+/** `edit` is the task a message is about, when its steps are worth a look. */
+export interface Toast { text: string; undo?: () => void; edit?: number; tone?: 'error' }
 export interface Confirmation { title: string; options: { label: string; run: () => void }[] }
 
 export interface AppContext {
@@ -38,6 +38,9 @@ export function formatWhen(ms: number, zone: string, now = Date.now()): string {
 export const place = (area: string, category: string) => (area === category ? area : `${area}, ${category}`);
 export const formatDate = (d: string) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${d}T00:00:00Z`));
 
+/** A nearby date, such as “Wed 30 Dec”. */
+export const shortDate = (date: string) => formatDate(date).replace(/,? \d{4}$/, '').replace(',', '');
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
@@ -48,10 +51,10 @@ export function DateTime({ value, onChange, zone }: { value: number | null; onCh
     onChange={(e) => { const [d, t] = e.target.value.split('T'); onChange(d && t ? toInstant(d, t.slice(0, 5), zone) : null); }} />;
 }
 
-export function CategorySelect({ value, onChange, empty }: { value: number | null; onChange: (id: number | null) => void; empty?: string }) {
+export function CategorySelect({ value, onChange, empty, label }: { value: number | null; onChange: (id: number | null) => void; empty?: string; label?: string }) {
   const { catalog } = useApp();
   return (
-    <select value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+    <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
       {empty !== undefined && <option value="">{empty}</option>}
       {catalog.areas.filter((a) => !a.archived && !(empty === 'Inbox' && a.name === 'Inbox')).map((a) => (
         <optgroup key={a.id} label={a.name}>
@@ -117,59 +120,14 @@ export const Empty = ({ children }: { children: ReactNode }) => <p className="em
 export function safeLink(s: string): string | null {
   try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; }
 }
-const PHASE_HELP: Record<Phase, { label: string; example: string }> = {
-  Start: { label: 'To start', example: 'Go to https://…' },
-  Do: { label: 'The work', example: 'Solve the problem' },
-  Finish: { label: 'To finish', example: 'Raise a PR to GitHub' },
-};
-
-const ANSWERS = 'focusqueue-step-answers';
-const answersFor = (category: string): Record<string, string> => { try { return JSON.parse(localStorage.getItem(ANSWERS) ?? '{}')[category] ?? {}; } catch { return {}; } };
-
-/** Offers small steps for this kind of task, and asks for the details they need. */
-function Suggestion({ category, title, use, close }: { category: string; title: string; use: (steps: string[]) => void; close?: () => void }) {
-  const { asks, steps } = suggestSteps(category, title);
-  const [answers, setAnswers] = useState(() => answersFor(category));
-  const filled = fillSteps(steps, answers);
-  const accept = () => {
-    try { localStorage.setItem(ANSWERS, JSON.stringify({ ...JSON.parse(localStorage.getItem(ANSWERS) ?? '{}'), [category]: answers })); } catch { /* Private windows can refuse storage. */ }
-    use(filled);
-  };
-  return (
-    <div className="suggestion" role="group" aria-label="Suggested steps">
-      {asks.map((a, n) => <label key={a.name} className="field"><span>{a.label} <span className="muted">Leave it empty to skip that step.</span></span>
-        <input autoFocus={n === 0} value={answers[a.name] ?? ''} placeholder={a.example} onChange={(e) => setAnswers({ ...answers, [a.name]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); accept(); } }} /></label>)}
-      <ol>{filled.map((s, n) => <li key={n}><Linked text={s.replace(/^(Start|Finish): /, '')} /></li>)}</ol>
-      <div className="row"><button type="button" className="primary" autoFocus={!asks.length} onClick={accept}>Use these steps</button>{close && <button type="button" onClick={close}>Write my own</button>}</div>
-    </div>
-  );
-}
-
-const toText = (steps: string[]) => { const s = byPhase(steps); return { Start: s.Start.join('\n'), Do: s.Do.join('\n'), Finish: s.Finish.join('\n') }; };
-
-/** Edits steps in their three phases, one step per line. With none yet, it suggests some first. */
-export function StepFields({ value, about, onChange, onLeave, focus }: { value: string[]; about: { category: string; title: string }; onChange?: (steps: string[]) => void; onLeave?: (steps: string[]) => void; focus?: boolean }) {
-  const [text, setText] = useState(() => toText(value));
-  const [suggest, setSuggest] = useState(!!focus && !value.length);
-  const list = (t: typeof text) => toList({ Start: stepLines(t.Start), Do: stepLines(t.Do), Finish: stepLines(t.Finish) });
-  if (suggest) return <Suggestion {...about} close={() => setSuggest(false)} use={(steps) => { setText(toText(steps)); onChange?.(steps); onLeave?.(steps); setSuggest(false); }} />;
-  return (
-    <fieldset className="step-fields"><legend>Steps <span className="muted">One per line, as many as you need. Links become clickable, and `commands` get a Copy button.</span></legend>
-      {PHASES.map((p, n) => (
-        <label key={p} className="field"><span>{PHASE_HELP[p].label}</span>
-          <textarea rows={2} autoFocus={focus && n === 0} placeholder={PHASE_HELP[p].example} value={text[p]} onBlur={() => onLeave?.(list(text))}
-            onChange={(e) => { const next = { ...text, [p]: e.target.value }; setText(next); onChange?.(list(next)); }} /></label>
-      ))}
-      <div><button type="button" className="link" onClick={() => setSuggest(true)}>Suggest small steps</button></div>
-    </fieldset>
-  );
-}
-
 /** A command to paste elsewhere. */
 function Command({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
-  return <><code>{text}</code> <button type="button" className="link copy" aria-label={copied ? 'Copied' : `Copy ${text}`} onClick={() => { navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}); }}>{copied ? 'Copied' : 'Copy'}</button></>;
+  return (
+    <button type="button" className="command" title="Copy" aria-label={copied ? 'Copied' : `Copy ${text}`} onClick={(e) => { e.preventDefault(); navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}); }}>{text}
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">{copied ? <path d="M2.5 7.5l3 3 6-7" /> : <><rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.5" /><path d="M9.5 2H3.5A1.5 1.5 0 0 0 2 3.5v6" /></>}</svg></button>
+  );
 }
 
 /** Text with `commands` to copy, and its web addresses as short links. */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type DailyView, type DayView, type HistoryItem } from './api.ts';
-import { TaskDialog } from './Queue.tsx';
+import { TaskDialog } from './Editor.tsx';
 import { CategorySelect, Dot, Empty, formatDate, formatWhen, useApp } from './ui.tsx';
 import { addDays, humanDuration, localDate, MINUTE } from '../../server/time.ts';
 
@@ -44,13 +44,12 @@ export function Today() {
   return (
     <>
       <div className="head">
-        <h1>{t.completed + t.followups + t.attempts} finished, {t.trackedMinutes} minutes tracked</h1>
+        <div><h1>{day.isToday ? 'Today' : day.date === yesterday ? 'Yesterday' : formatDate(day.date)}</h1><p className="muted">{t.completed + t.followups + t.attempts} finished, {t.trackedMinutes} minutes tracked</p></div>
         <div className="inline">
-          <button className="chip" aria-pressed={day.date === yesterday} onClick={() => setDate(yesterday)}>Yesterday</button><button className="chip" aria-pressed={day.isToday} onClick={() => setDate('')}>Today</button>
-          <button aria-label="Previous day" onClick={() => go(-1)}>←</button><input type="date" aria-label="Date" value={day.date} onChange={(e) => e.target.value && setDate(e.target.value)} /><button aria-label="Next day" onClick={() => go(1)}>→</button>
+          <div className="segments" role="group" aria-label="Day"><button aria-pressed={day.isToday} onClick={() => setDate('')}>Today</button><button aria-pressed={day.date === yesterday} onClick={() => setDate(yesterday)}>Yesterday</button></div>
+          <button className="quiet" aria-label="Previous day" onClick={() => go(-1)}>←</button><input type="date" aria-label="Date" value={day.date} onChange={(e) => e.target.value && setDate(e.target.value)} /><button className="quiet" aria-label="Next day" onClick={() => go(1)}>→</button>
         </div>
       </div>
-      {!day.isToday && <p className="quote">{formatDate(day.date)}</p>}
       {(r.due > 0 || r.overdue > 0) && <p className="quote">{r.due} review{r.due === 1 ? '' : 's'} due, {r.attempted} attempted, {r.recalled} recalled independently, {r.untouched} untouched{r.overdue > 0 && `. ${r.overdue} carried over from earlier`}. <a href="#/reviews">Open reviews</a></p>}
       {day.isToday && daily && daily.crunch && (
         <section className="panel">
@@ -86,7 +85,7 @@ export function Today() {
           <details><summary>Filter and export</summary>
             <div className="stack">
               <select aria-label="Area" value={areaId} onChange={(e) => setArea(e.target.value)}><option value="">Any area</option>{app.catalog.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-              <CategorySelect value={categoryId} empty="Any category" onChange={setCategory} />
+              <CategorySelect label="Category" value={categoryId} empty="Any category" onChange={setCategory} />
               <select aria-label="Goal" value={goalId} onChange={(e) => setGoal(e.target.value)}><option value="">Any goal</option>{app.catalog.goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select>
               <label className="field"><span>Export from</span><input type="date" value={from || day.date} max={day.date} onChange={(e) => setFrom(e.target.value)} /></label>
               <div className="row"><a className="button" href={exportLink('md')}>Markdown</a><a className="button" href={exportLink('csv')}>CSV</a></div>

@@ -17,10 +17,10 @@ import { checkSource, listArticles, refresh, setArticleState, type Fetcher } fro
 import { listReviews, patchFollow, recordAttempt } from './reviews.ts';
 import { listRoutines, previewDates, saveRoutine } from './routines.ts';
 import { readFocus } from './selection.ts';
-import { addTopics, viewShelves } from './shelves.ts';
+import { addTopics, fileTopics, viewShelves } from './shelves.ts';
 import { briefHints } from './parse.ts';
 import { parseTopics } from './topics.ts';
-import { categories, createCategory, ensureInbox, getTask, patchArea, patchCategory, patchTask, seedAreas, SUGGESTED_AREAS, viewTask } from './tasks.ts';
+import { categories, createCategory, ensureInbox, getTask, patchArea, patchCategory, patchTask, seedAreas, starterSteps, SUGGESTED_AREAS, viewTask } from './tasks.ts';
 import { isDate, isTime, isValidZone, MINUTE } from './time.ts';
 
 const id = z.coerce.number().int().positive();
@@ -69,7 +69,7 @@ const Body = {
   category: z.object({ name: str(80), areaId: id.optional(), area: str(80).optional() }),
   categoryPatch: z.object({
     name: str(80), areaId: id, priority: priority.nullable(), paused: z.boolean(), archived: z.boolean(), follow: follow.nullable(), openTasks,
-    override: z.object({ priority, expiresAt: instant }).nullable(),
+    override: z.object({ priority, expiresAt: instant }).nullable(), starterSteps: steps, subcategories: z.array(str(80).trim().min(1)).max(40),
   }).partial(),
   interview: z.object({
     company: str(120), role: str(120), round: str(120), startAt: instant.nullable(), zone: str(80), status: z.enum(['tentative', 'confirmed', 'canceled', 'done']),
@@ -210,17 +210,22 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
   // Areas and categories -------------------------------------------------------
   app.get('/api/categories', () => ({
     areas: ctx.db.all('SELECT * FROM area ORDER BY position, id').map((a) => ({ id: a.id, name: a.name, priority: a.default_priority, paused: !!a.paused, archived: !!a.archived, follow: a.follow ? JSON.parse(a.follow) : null })),
-    categories: categories(ctx), suggested: SUGGESTED_AREAS.map((a) => ({ name: a.name, categories: a.categories })), goals: goals(),
+    categories: categories(ctx).map((c) => ({ ...c, starterSteps: starterSteps(ctx, c.id) })), suggested: SUGGESTED_AREAS.map((a) => ({ name: a.name, categories: a.categories })), goals: goals(),
   }));
   app.get('/api/shelves', () => ({ shelves: viewShelves(ctx) }));
   app.post('/api/categories/:id/topics', (req) => {
-    const b = parse(z.object({ text: str(20000).min(1), commandId: command }), req.body);
-    return { ...addTopics(ctx, param(req), b.text, b.commandId), ...state() };
+    const b = parse(z.object({ text: str(20000).min(1), sub: str(80).nullable().optional(), commandId: command }), req.body);
+    return { ...addTopics(ctx, param(req), b.text, b.commandId, b.sub ?? null), ...state() };
+  });
+  app.post('/api/categories/:id/file', (req) => {
+    const b = parse(z.object({ keys: z.array(z.string().regex(/^[st]\d+$/)).min(1).max(500), sub: str(80).nullable() }), req.body);
+    fileTopics(ctx, param(req), b.keys, b.sub);
+    return { ok: true };
   });
   app.post('/api/categories', (req) => ({ id: createCategory(ctx, parse(Body.category, req.body)) }));
   app.patch('/api/categories/:id', (req) => { patchCategory(ctx, param(req), parse(Body.categoryPatch, req.body)); reconcile(ctx); return { ok: true }; });
   app.patch('/api/areas/:id', (req) => {
-    const { areaId: _a, override: _o, ...patch } = parse(Body.categoryPatch, req.body);
+    const { areaId: _a, override: _o, starterSteps: _s, subcategories: _c, ...patch } = parse(Body.categoryPatch, req.body);
     patchArea(ctx, param(req), patch);
     reconcile(ctx);
     return { ok: true };

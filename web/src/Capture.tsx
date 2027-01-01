@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, newId, type AppCommand, type CaptureResult, type State } from './api.ts';
 import { CategorySelect, DateTime, Dialog, Field, PrioritySelect, useApp } from './ui.tsx';
 import { OUTSIDE } from './move.ts';
-import { RoutineForm } from './Settings.tsx';
+import { RoutineForm } from './Editor.tsx';
 
 /** Plans the user just asked for by topic. Reloading a plan page must never bill a second request. */
 export const planNow = new Set<number>();
@@ -11,7 +11,7 @@ type Pending = Exclude<CaptureResult, { kind: 'task' }>;
 
 const EXAMPLES = ['Finish the design doc by noon tomorrow, urgent', 'Kafka, Redis, consistent hashing'];
 
-export function Capture() {
+export function Capture({ tries }: { tries: boolean }) {
   const app = useApp();
   const [text, setText] = useState('');
   const [pending, setPending] = useState<{ result: Pending; text: string; requestId: string } | null>(null);
@@ -24,13 +24,9 @@ export function Capture() {
   const zone = app.state.focus.zone;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === '/' && !(e.target as HTMLElement).closest('input, textarea, select, dialog')) { e.preventDefault(); input.current?.focus(); }
-    };
     const close = () => setExamples(false);
-    window.addEventListener('keydown', onKey);
     window.addEventListener('hashchange', close);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', close); };
+    return () => window.removeEventListener('hashchange', close);
   }, []);
 
   useEffect(() => {
@@ -54,6 +50,7 @@ export function Capture() {
       const id = r.task.id;
       app.toast({
         text: `${r.queuedNext ? 'Queued next' : 'Saved'}: ${r.task.title} · ${r.interpreted.join(' · ')}${r.outsidePlan ? `.${OUTSIDE}` : ''}`,
+        edit: id,
         undo: () => void app.attempt(async () => app.setState(await api<State>('POST', '/tasks/undo-add', { taskIds: [id] }))),
       });
     } else if (r.kind === 'planning') {
@@ -71,7 +68,7 @@ export function Capture() {
         <button className={text.trim() ? 'primary' : 'soft'} disabled={sending}>{reads?.kind === 'planning' ? 'Plan it' : 'Add'}</button>
       </form>
       {reads && <p className="reads">{reads.text}</p>}
-      {examples && !text && <p className="tries"><span>Try</span>{EXAMPLES.map((e) => <button key={e} type="button" onClick={() => { setText(e); input.current?.focus(); }}>{e}</button>)}</p>}
+      {tries && examples && !text && <p className="tries"><span>Try</span>{EXAMPLES.map((e) => <button key={e} type="button" onClick={() => { setText(e); input.current?.focus(); }}>{e}</button>)}</p>}
       {pending && <Resolve key={pending.requestId} {...pending} zone={zone} onClose={() => setPending(null)} send={send} />}
     </>
   );

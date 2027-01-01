@@ -103,11 +103,14 @@ export function createTask(ctx: Ctx, t: NewTask): number {
     available_at: t.availableAt ?? null, due_at: t.dueAt ?? null, soft_due: t.softDue ? 1 : 0,
     routine_id: t.routineId ?? null, scheduled_date: t.scheduledDate ?? null,
     scenario_id: t.scenarioId ?? null, part_index: t.partIndex ?? null, part_title: t.partTitle ?? null, card_index: t.cardIndex ?? null,
-    plan_id: t.planId ?? null, round: t.round ?? null, tags: JSON.stringify(t.tags ?? []), checklist: JSON.stringify(t.checklist ?? []),
+    plan_id: t.planId ?? null, round: t.round ?? null, tags: JSON.stringify(t.tags ?? []), checklist: JSON.stringify(t.checklist ?? ((t.kind ?? 'task') === 'task' && t.categoryId ? starterSteps(ctx, t.categoryId) : [])),
     relevance: t.relevance ?? null, source_url: t.sourceUrl ?? null, notes: t.notes ?? '',
     follow: t.follow ? JSON.stringify(t.follow) : null, created_at: now, shelved: t.shelved ? 1 : 0,
   });
 }
+
+/** The steps every new task in a category starts with, unless it brings its own. */
+export const starterSteps = (ctx: Ctx, categoryId: number): string[] => ctx.getValue<string[]>(`starterSteps:${categoryId}`) ?? [];
 
 /** The steps every new task of a routine starts with. */
 export const routineSteps = (ctx: Ctx, id: number): string[] => ctx.getValue<string[]>(`routineSteps:${id}`)
@@ -212,9 +215,22 @@ export function createCategory(ctx: Ctx, body: { name: string; areaId?: number; 
   });
 }
 
+/** Subcategories group the topics on a shelf. They never change what the queue offers. */
+export interface Subcategories { names: string[]; of: Record<string, string> }
+export const subcategories = (ctx: Ctx, categoryId: number): Subcategories => ctx.getValue<Subcategories>(`subcategories:${categoryId}`) ?? { names: [], of: {} };
+
+/** Topics of a removed subcategory stay in the category. */
+function setSubcategories(ctx: Ctx, categoryId: number, wanted: string[]): void {
+  const names = wanted.map(slug);
+  if (new Set(names.map(normalize)).size < names.length) throw new AppError(409, 'subcategory_exists', 'That subcategory already exists');
+  const { of } = subcategories(ctx, categoryId);
+  ctx.setValue(`subcategories:${categoryId}`, { names, of: Object.fromEntries(Object.entries(of).filter(([, name]) => names.includes(name))) });
+}
+
 export interface CategoryPatch {
   name?: string; areaId?: number; priority?: Priority | null; paused?: boolean; archived?: boolean;
   override?: { priority: Priority; expiresAt: number } | null; follow?: Follow | null;
+  starterSteps?: string[]; subcategories?: string[];
   /** Archiving with open tasks: move them here, or pass 'pause' to keep them with the category. */
   openTasks?: number | 'pause';
 }
@@ -239,7 +255,9 @@ export function patchCategory(ctx: Ctx, id: number, p: CategoryPatch): void {
       if (p.archived) archiveTasks(ctx, [id], p.openTasks);
       row.archived = p.archived ? 1 : 0;
     }
-    ctx.db.update('category', id, row);
+    if (p.starterSteps !== undefined) ctx.setValue(`starterSteps:${id}`, p.starterSteps);
+    if (p.subcategories !== undefined) setSubcategories(ctx, id, p.subcategories);
+    if (Object.keys(row).length) ctx.db.update('category', id, row);
   });
 }
 
@@ -255,7 +273,7 @@ function archiveTasks(ctx: Ctx, ids: number[], choice: number | 'pause' | undefi
   for (const t of open) ctx.db.run('UPDATE task SET category_id = ?, revision = revision + 1 WHERE id = ?', choice, t.id);
 }
 
-export function patchArea(ctx: Ctx, id: number, p: Omit<CategoryPatch, 'areaId' | 'override'>): void {
+export function patchArea(ctx: Ctx, id: number, p: Omit<CategoryPatch, 'areaId' | 'override' | 'starterSteps' | 'subcategories'>): void {
   ctx.db.tx(() => {
     const area = ctx.db.get('SELECT * FROM area WHERE id = ?', id);
     if (!area) throw new AppError(404, 'area_not_found', 'Area not found');

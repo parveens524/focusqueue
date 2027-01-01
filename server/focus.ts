@@ -8,7 +8,7 @@ import { rank, readFocus, STALE_AFTER, type DayPlan, type Focus, type Ranking, t
 import { recordAttempt, removeTask, resolveFollow, reverseAttempt, scheduleAfterCompletion, suspendChain, moveFollowUp, type Outcome, type Scheduled } from './reviews.ts';
 import { reconcileRoutines } from './routines.ts';
 import { addDependency, categories, getTask, viewTask } from './tasks.ts';
-import { moveSet, place, topicKey } from './shelves.ts';
+import { fileTopics, moveSet, place, topicKey } from './shelves.ts';
 import { addDays, endOfDay, HOUR, MINUTE, toInstant } from './time.ts';
 
 export type Action = 'start' | 'pause' | 'done' | 'later' | 'skip' | 'blocked' | 'cancel' | 'choose' | 'pin' | 'unpin'
@@ -476,6 +476,7 @@ export function undoAdd(ctx: Ctx, ids: number[]): { removed: number; kept: numbe
       if (readFocus(ctx).current_id === id) leaveCurrent(ctx);
       const sel = readFocus(ctx).selection;
       if (sel?.includes(id)) setFocus(ctx, { selection: JSON.stringify(sel.filter((x) => x !== id)) });
+      fileTopics(ctx, t.category_id, [topicKey(t)], null);
       removeTask(ctx, id);
       removed++;
     }
