@@ -15,8 +15,13 @@ const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
   start | pause | skip          Act on the current task
   done [--notes "..."] [--outcome recalled|helped|failed]
   later [15m|1h|tomorrow]       Bring the current task back later
+  routines                      Routines, with their IDs and steps
+  routine "Title" --category "Area/Name" --at 07:00 [--minutes N]
+          [--days daily|weekdays|0,6] [--from YYYY-MM-DD] [--id N]
+                                Add a routine, or change the one with that ID
   capture "text" [--as task|planning]
-  steps <id|current|daily:dsa>  Show the steps of a task, and suggested ones
+  steps <id|current|daily:dsa|routine:N>
+                                Show the steps of a task, and suggested ones
   steps <id|...> "A" "B"        Set them, in order. Begin one with
                                 "Start:" or "Finish:" to place it in that phase
   queue                         Ready tasks and why the others are not
@@ -50,6 +55,7 @@ const { values: o, positionals: [cmd, ...rest] } = parseArgs({
     json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, as: { type: 'string' }, notes: { type: 'string' }, outcome: { type: 'string' },
     date: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, format: { type: 'string' }, out: { type: 'string' },
     keys: { type: 'string' }, start: { type: 'boolean' }, keep: { type: 'boolean' }, switch: { type: 'boolean' },
+    category: { type: 'string' }, at: { type: 'string' }, minutes: { type: 'string' }, days: { type: 'string' }, id: { type: 'string' },
   },
 });
 if (!cmd || o.help) {
@@ -70,6 +76,7 @@ const backups = await import('./server/backup.ts');
 const { planPayload } = await import('./server/ai.ts');
 const { defineTarget, reconcileDaily } = await import('./server/daily.ts');
 const { suggestSteps } = await import('./server/steps.ts');
+const { listRoutines, saveRoutine } = await import('./server/routines.ts');
 const { isDate, localDate, localTime } = await import('./server/time.ts');
 
 const dataDir = getDataDir();
@@ -123,11 +130,35 @@ const commands = {
       if (steps.length) defineTarget(ctx, target.id, { steps: steps.map((s) => s.trim()).filter(Boolean) });
       return list(`${target.label}, every day`, find().steps ?? [], steps.length ? null : suggestSteps(target.label, target.definition ?? ''));
     }
+    if (which?.startsWith('routine:')) {
+      const find = () => listRoutines(ctx).find((r) => r.id === Number(which.slice(8))) ?? fail('No such routine. “fq routines” lists them.');
+      const { id, ...r } = find();
+      if (steps.length) { saveRoutine(ctx, id, { ...r, steps: steps.map((s) => s.trim()).filter(Boolean) }); focus.reconcile(ctx); }
+      return list(r.title, find().steps, steps.length ? null : suggestSteps(categories(ctx).find((c) => c.id === r.categoryId).name, r.title));
+    }
     const id = which === 'current' ? focus.viewFocus(ctx).current?.id ?? fail('There is no current task') : Number(which);
     if (!Number.isInteger(id) || id < 1 || steps.some((s) => !s.trim())) fail('Pass a task ID, “current” or “daily:dsa”, then each step in quotes');
     if (!steps.length) { const t = viewTask(ctx, getTask(ctx, id)); return list(t.title, t.checklist, suggestSteps(t.category, t.title)); }
     const t = patchTask(ctx, id, getTask(ctx, id).revision, { checklist: steps.map((s) => s.trim()) });
     list(t.title, t.checklist, null);
+  },
+  routines() {
+    const r = listRoutines(ctx);
+    const days = (d) => (d.length === 7 ? 'every day' : d.map((n) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][n]).join(', '));
+    print(r, r.map((x) => `${String(x.id).padStart(3)}  ${x.title}\n     ${days(x.days)} at ${x.startTime}${x.duration ? `, ${x.duration} min` : ''}, ${x.steps.length} steps${x.startDate > ctx.today() ? `, from ${x.startDate}` : ''}${x.active ? '' : ', paused'}`).join('\n') || 'No routines yet');
+  },
+  routine() {
+    const old = o.id ? listRoutines(ctx).find((r) => r.id === Number(o.id)) ?? fail('No such routine. “fq routines” lists them.') : null;
+    if (!old && (!rest[0] || !o.category || !o.at)) fail('A new routine needs a title, --category and --at');
+    const category = o.category ? findCategory(ctx, o.category) ?? fail(`No category matches “${o.category}”`) : null;
+    if (o.minutes && !(Number(o.minutes) >= 1 && Number(o.minutes) <= 1440 && Number.isInteger(Number(o.minutes)))) fail('--minutes takes 1 to 1440');
+    const days = !o.days ? old?.days ?? [0, 1, 2, 3, 4, 5, 6] : o.days === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : o.days === 'weekdays' ? [1, 2, 3, 4, 5] : o.days.split(',').map(Number);
+    const { id: _id, ...base } = old ?? {};
+    const id = saveRoutine(ctx, old?.id ?? null, { ...base, title: rest[0] ?? old.title, categoryId: category?.id ?? old.categoryId, days, startTime: o.at ?? old.startTime,
+      duration: o.minutes ? Number(o.minutes) : old?.duration ?? null, startDate: o.from ?? old?.startDate });
+    focus.reconcile(ctx);
+    reconcileDaily(ctx);
+    print({ id }, `${old ? 'Changed' : 'Added'} routine ${id}: ${rest[0] ?? old.title}`);
   },
   capture() {
     if (!rest.length) fail('Pass the text to capture');

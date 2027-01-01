@@ -323,7 +323,7 @@ function Steps({ close }: { close: () => void }) {
   }, [t.id]);
   const save = async () => {
     const ok = await app.attempt(async () => {
-      if (target && daily) await api('PATCH', `/daily-plan/${target.id}`, { steps });
+      if (target && daily && !t.routineId) await api('PATCH', `/daily-plan/${target.id}`, { steps });
       else await api('PATCH', `/tasks/${t.id}`, { revision: t.revision, checklist: steps });
       await app.refresh();
       return true;
@@ -333,7 +333,8 @@ function Steps({ close }: { close: () => void }) {
   return (
     <form className="tray" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <StepFields focus about={t} value={t.checklist} onChange={setSteps} />
-      {target && <label className="check"><input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} /> Use these for {target.label} every day</label>}
+      {t.routineId && <p className="muted">This routine uses these steps every time.</p>}
+      {target && !t.routineId && <label className="check"><input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} /> Use these for {target.label} every day</label>}
       <button className="primary">Save steps</button>
     </form>
   );

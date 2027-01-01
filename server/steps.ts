@@ -32,6 +32,12 @@ const SUGGESTIONS: { match: RegExp; asks: Ask[]; steps: string[] }[] = [
     'Say the simplest solution and its complexity', 'Find a better approach', 'Write the code', 'Run the examples', 'Try the edge cases', 'Submit it',
     'Finish: Open the terminal', 'Finish: Run `cd {folder}`', 'Finish: Run `claude`', 'Finish: Share the code and a description of it, and ask for a file with both',
     'Finish: Check the file', 'Finish: Raise a PR to GitHub'] },
+  { match: /\bjobs?\b/i, asks: [{ ...FOLDER, label: 'Folder of your job tracker' }], steps: [
+    'Start: Open the terminal', 'Start: Run `cd {folder}`', 'Start: Open your list of selected jobs',
+    'Apply for the selected jobs', 'Apply on one more job site', 'Update the status of each job', 'Finish: Follow up on earlier applications'] },
+  { match: /\bdeep dives?\b/i, asks: [], steps: [
+    'Start: Pick one project', 'Start: Write the problem it solved in two sentences', 'Draw how it works', 'Explain one hard decision and what else you considered',
+    'Write down the result in numbers', 'Finish: Explain it aloud in five minutes', 'Finish: Note one question you could not answer'] },
   { match: /\b(system design|design)\b/i, asks: [LINK], steps: [
     'Start: Open {link}', 'Start: Write the requirements in three lines', 'Start: Estimate the traffic and the data',
     'Draw the main parts', 'Trace one request through them', 'Choose how the data is stored', 'Find what breaks first and fix it',

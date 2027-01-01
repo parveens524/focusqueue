@@ -124,14 +124,15 @@ function CategoryDialog({ c, onClose, patch }: { c: Category; onClose: () => voi
 // Routines --------------------------------------------------------------------------------------
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-interface RoutineDraft { title: string; categoryId: number | null; days: number[]; startTime: string; duration?: number | null; deadlineTime?: string | null; startDate?: string; endDate?: string | null; missedPolicy?: 'expire' | 'carry'; active?: boolean }
+interface RoutineDraft { title: string; categoryId: number | null; days: number[]; startTime: string; duration?: number | null; deadlineTime?: string | null; startDate?: string; endDate?: string | null; missedPolicy?: 'expire' | 'carry'; active?: boolean; steps?: string[] }
 
 export function RoutineForm({ id, initial, onDone }: { id?: number; initial: RoutineDraft; onDone: () => void }) {
   const app = useApp();
   const [f, setF] = useState<RoutineDraft>(initial);
   const [dates, setDates] = useState<string[]>([]);
   const set = (p: Partial<RoutineDraft>) => setF((x) => ({ ...x, ...p }));
-  const body = JSON.stringify({ title: f.title, categoryId: f.categoryId, days: f.days, startTime: f.startTime, duration: f.duration ?? null, deadlineTime: f.deadlineTime || null, startDate: f.startDate || undefined, endDate: f.endDate || null, missedPolicy: f.missedPolicy, active: f.active });
+  const body = JSON.stringify({ title: f.title, categoryId: f.categoryId, days: f.days, startTime: f.startTime, duration: f.duration ?? null, deadlineTime: f.deadlineTime || null, startDate: f.startDate || undefined, endDate: f.endDate || null, missedPolicy: f.missedPolicy, active: f.active, steps: f.steps });
+  const category = app.catalog.categories.find((c) => c.id === f.categoryId)?.name ?? '';
   const ready = !!(f.title.trim() && f.categoryId && f.days.length && f.startTime);
   useEffect(() => {
     if (!ready) return setDates([]);
@@ -157,6 +158,7 @@ export function RoutineForm({ id, initial, onDone }: { id?: number; initial: Rou
         <Field label="Until (optional)"><input type="date" value={f.endDate ?? ''} onChange={(e) => set({ endDate: e.target.value || null })} /></Field>
         <Field label="If a day is missed"><select value={f.missedPolicy ?? 'expire'} onChange={(e) => set({ missedPolicy: e.target.value as 'expire' | 'carry' })}><option value="expire">Record it as missed</option><option value="carry">Keep it in the queue</option></select></Field>
       </div>
+      <StepFields about={{ category, title: f.title }} value={initial.steps ?? []} onChange={(steps) => set({ steps })} />
       {dates.length > 0 && <p className="note">Next: {dates.map(formatDate).join(', ')}</p>}
       <div className="row end"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={!ready}>Save routine</button></div>
     </form>
@@ -173,9 +175,9 @@ function Routines() {
   const toggle = (r: Routine) => app.attempt(async () => { const { id, ...body } = r; setList((await api('PUT', `/routines/${id}`, { ...body, active: !r.active })).routines); await app.refresh(); });
   return (
     <>
-      <p className="muted">A routine creates one task on each chosen day. Changing it affects future days only.</p>
+      <p className="muted">A routine creates one task on each chosen day. Changes to its steps and minutes also reach today’s open task. Everything else starts with the next one.</p>
       {list.length === 0 ? <Empty>No routines yet.</Empty> : <ul className="list">{list.map((r) => (
-        <li key={r.id} className="item"><div className="grow"><button className="title" onClick={() => setEditing(r)}>{r.title}</button><p className="small muted">{r.days.length === 7 ? 'Every day' : r.days.map((d) => DAYS[d]).join(', ')} at {r.startTime}{r.duration && ` · ${r.duration} min`}{!r.active && ' · Paused'}</p></div><button className="quiet" onClick={() => void toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button></li>
+        <li key={r.id} className="item"><div className="grow"><button className="title" onClick={() => setEditing(r)}>{r.title}</button><p className="small muted">{r.days.length === 7 ? 'Every day' : r.days.map((d) => DAYS[d]).join(', ')} at {r.startTime}{r.duration && ` · ${r.duration} min`}{r.steps.length > 0 && ` · ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}`}{!r.active && ' · Paused'}</p></div><button className="quiet" onClick={() => void toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button></li>
       ))}</ul>}
       <button className="primary" onClick={() => setEditing('new')}>Add routine</button>
       {editing && <Dialog title={editing === 'new' ? 'New routine' : 'Edit routine'} onClose={() => setEditing(null)}>
