@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { crunchPlan, defineTarget, readToday, reconcileDaily, viewDaily } from '../server/daily.ts';
-import { viewFocus } from '../server/focus.ts';
+import { crunchPlan, defineTarget, queueArticle, readToday, viewReading, reconcileDaily, viewDaily } from '../server/daily.ts';
+import { moveTasks, viewFocus } from '../server/focus.ts';
 import { saveInterview } from '../server/interviews.ts';
 import { addArticle, orderArticle, parseFeed, pickArticle, readingList, refresh, setArticleState, checkSource, type Fetcher } from '../server/reading.ts';
 import { rank } from '../server/selection.ts';
@@ -237,7 +237,7 @@ test('reading: newest first, and the order the user sets wins', async () => {
   orderArticle(w.ctx, idOf(w, 'Post 1'), 'down');
   assert.deepEqual(titles(w), [['Post 4', 'Post 1'], ['Post 3']]);
   assert.throws(() => orderArticle(w.ctx, idOf(w, 'Post 3'), 'up'), /Up next first/);
-  assert.throws(() => orderArticle(w.ctx, idOf(w, 'Post 2'), 'top'), /already a task/);
+  assert.throws(() => orderArticle(w.ctx, idOf(w, 'Post 2'), 'top'), /already in your queue/);
   assert.equal(slot(w, 'reading').title, 'Read “Post 2”', 'today keeps its post');
 
   w.current();
@@ -256,7 +256,8 @@ test('reading: today’s post can be swapped until it is started', async () => {
   const task = slot(w, 'reading').taskId;
   assert.deepEqual(readToday(w.ctx, idOf(w, 'Post 1')), { today: true, replaced: idOf(w, 'Post 2') });
   const s = slot(w, 'reading');
-  assert.deepEqual([s.title, s.taskId], ['Read “Post 1”', task]);
+  assert.equal(s.title, 'Read “Post 1”');
+  assert.equal(w.ctx.db.get('SELECT shelved FROM task WHERE id = ?', task!)!.shelved, 1);
   assert.deepEqual(titles(w), [[], ['Post 2', 'Post 3']], 'the replaced post is back in its place');
   w.current();
   w.do('start');
@@ -292,4 +293,35 @@ test('reading: blogs added by a newer version join a saved list', () => {
   const now = w.ctx.settings.reading.sources;
   assert.equal(now.length, sources.length);
   assert.deepEqual([now[0]!.name, now[0]!.enabled, now[0]!.topicsOnly], ['Stripe Engineering', true, true]);
+});
+
+test('reading: posts live in their own category and can be queued and put back', async () => {
+  const w = world();
+  only(w, 'reading');
+  await refresh(w.ctx, serve(posts(20, 24, 22)), { verify: 'Cloudflare Blog' });
+  const first = slot(w, 'reading').taskId!;
+  const category = () => w.ctx.db.get('SELECT c.name FROM task t JOIN category c ON c.id = t.category_id WHERE t.id = ?', first)!.name;
+  assert.equal(category(), 'Inbox', 'nothing is added before setup');
+  w.ctx.saveSettings({ setupDone: true });
+  reconcileDaily(w.ctx);
+  reconcileDaily(w.ctx);
+  assert.equal(category(), 'Engineering blogs', 'an open post moves along');
+  assert.equal(w.count("category WHERE name = 'Engineering blogs'"), 1);
+
+  const { taskId } = queueArticle(w.ctx, idOf(w, 'Post 1'), 'queue-1');
+  assert.equal(queueArticle(w.ctx, idOf(w, 'Post 1'), 'queue-1').taskId, taskId, 'a retry adds nothing');
+  assert.deepEqual(viewReading(w.ctx).queued.map((a) => a.title), ['Post 1']);
+  assert.ok(order(w).concat(w.current()!).includes('Read “Post 1”'));
+  assert.deepEqual(titles(w), [[], ['Post 3']]);
+
+  moveTasks(w.ctx, { taskIds: [taskId], to: 'category' });
+  assert.deepEqual(titles(w), [[], ['Post 3', 'Post 1']], 'it waits in the list again');
+  assert.equal(queueArticle(w.ctx, idOf(w, 'Post 1')).taskId, taskId, 'and keeps its task');
+  assert.equal(slot(w, 'reading').taskId, first, 'the daily post is unchanged');
+
+  w.do('choose', { confirm: true }, first);
+  w.do('done');
+  assert.equal(slot(w, 'reading').status, 'done');
+  w.at('2026-12-30', '09:00');
+  assert.equal(slot(w, 'reading').taskId, taskId, 'a queued post is the next daily one');
 });

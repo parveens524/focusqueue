@@ -32,6 +32,7 @@ const HELP = `Usage: npm run fq -- <command>   (or: node fq.mjs <command>)
   reading                       Today's blog post, then what comes next
   reading check                 Check every blog's feed and turn on those that work
   reading refresh               Fetch new posts now
+  reading queue <id>            Add a post to the queue as well
   reading next|today|skip <id>  Put a post first, read it today, or skip it
   reading add <link> "Title"    Add a post by hand, as the next one
   reviews                       Review series and their due dates
@@ -79,7 +80,7 @@ const { addTopics, viewShelves } = await import('./server/shelves.ts');
 const { categories, createCategory, ensureInbox, findCategory, getTask, patchTask, viewTask } = await import('./server/tasks.ts');
 const backups = await import('./server/backup.ts');
 const { planPayload } = await import('./server/ai.ts');
-const { defineTarget, readToday, reconcileDaily, viewReading } = await import('./server/daily.ts');
+const { defineTarget, queueArticle, readToday, reconcileDaily, viewReading } = await import('./server/daily.ts');
 const reading = await import('./server/reading.ts');
 const { suggestSteps } = await import('./server/steps.ts');
 const { listRoutines, saveRoutine } = await import('./server/routines.ts');
@@ -205,6 +206,7 @@ const commands = {
       lines.push(...results.map((r) => `${r.ok ? 'ok    ' : 'failed'}  ${r.name}: ${r.ok ? `${r.added} new` : r.error}`), '');
     } else if (what === 'next') reading.orderArticle(ctx, id(), 'top');
     else if (what === 'today') { if (!readToday(ctx, id()).today) lines.push('Not today. It comes next.', ''); }
+    else if (what === 'queue') queueArticle(ctx, id());
     else if (what === 'skip') reading.setArticleState(ctx, id(), 'dismissed');
     else if (what === 'add') reading.addArticle(ctx, { url: args[0] ?? fail('Pass the link and the title'), title: args[1] ?? '' });
     else if (what) fail(`Unknown reading command: ${what}`);
@@ -213,6 +215,7 @@ const commands = {
     const line = (a) => `${String(a.id).padStart(5)}  ${a.title}\n       ${a.publisher}${a.publishedAt ? `, ${localDate(a.publishedAt, ctx.zone)}` : ''}`;
     const t = v.today;
     lines.push(`Today: ${!t ? 'the daily reading target is off' : t.article ? `${t.article.title} (${t.article.publisher})${t.status === 'done' ? ', done' : ''}` : t.reason ?? 'nothing yet'}`);
+    if (v.queued.length) lines.push('In the queue:', ...v.queued.map(line));
     if (v.next.length) lines.push('Up next:', ...v.next.map(line));
     lines.push('Newest:', ...v.latest.slice(0, 15).map(line));
     print(v, lines.join('\n'));

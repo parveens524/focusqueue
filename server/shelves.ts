@@ -76,13 +76,17 @@ export function fileTopics(ctx: Ctx, categoryId: number, keys: string[], sub: st
 export interface Topic {
   key: string; title: string; taskIds: number[]; place: 'category' | 'queue' | 'done';
   cards: number; done: number; minutes: number; dueAt: number | null; fixed: boolean; state: string | null; sub: string | null;
+  /** A blog post, which the category lists by itself. */
+  post: boolean;
 }
 
 /** Every live category with its topics, wherever they are kept. */
 export function viewShelves(ctx: Ctx) {
   const f = readFocus(ctx);
+  const { daily, reading } = ctx.settings;
+  const home = daily.find((t) => t.kind === 'reading')?.categoryId;
   const why = new Map(rank(ctx, f).excluded.map((e) => [e.task.id as number, e.reason]));
-  const rows = ctx.db.all(`SELECT t.*, s.title scenario FROM task t LEFT JOIN scenario s ON s.id = t.scenario_id
+  const rows = ctx.db.all(`SELECT t.*, s.title scenario, EXISTS (SELECT 1 FROM article a WHERE a.url = t.source_url) post FROM task t LEFT JOIN scenario s ON s.id = t.scenario_id
     WHERE t.kind = 'task' AND (t.status = 'open' OR (t.status = 'done' AND t.routine_id IS NULL))
     ORDER BY t.batch_at, t.position, t.id`);
   const byCategory = Map.groupBy(rows, (t) => t.category_id as number);
@@ -99,11 +103,13 @@ export function viewShelves(ctx: Ctx) {
         cards: cards.length, done: cards.length - open.length, minutes: open.reduce((n, t) => n + (t.estimate ?? 0), 0),
         dueAt: open.reduce<number | null>((d, t) => (t.due_at && (!d || t.due_at < d) ? t.due_at : d), null),
         fixed: open.some((t) => t.routine_id !== null),
-        sub: of[key] ?? null,
+        sub: of[key] ?? null, post: c.id === home && !!cards[0]!.post,
         state: working ? 'On your focus card' : !queued.length || ready ? null : why.get(queued[0]!.id)!,
       };
     });
     const at = (p: Topic['place']) => topics.filter((t) => t.place === p);
-    return { id: c.id, name: c.name, area: c.area, paused: c.paused, subcategories: names, topics: topics.filter((t) => t.place !== 'done'), kept: at('category'), queued: at('queue'), done: at('done').reverse().slice(0, 50), doneCount: at('done').length };
+    /** The blogs that are on, for the category their posts are kept in. */
+    const blogs = c.id === home ? reading.sources.filter((s) => s.enabled).map((s) => s.name) : null;
+    return { blogs, id: c.id, name: c.name, area: c.area, paused: c.paused, subcategories: names, topics: topics.filter((t) => t.place !== 'done'), kept: at('category'), queued: at('queue'), done: at('done').reverse().slice(0, 50), doneCount: at('done').length };
   });
 }

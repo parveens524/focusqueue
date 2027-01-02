@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Blogs } from './Blogs.tsx';
 import { api, newId, type Shelf, type State, type Topic } from './api.ts';
 import { moveTopics } from './move.ts';
 import { Dot, Empty, formatWhen, hue, useApp } from './ui.tsx';
@@ -33,13 +34,16 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
   if (!shelf) return <Empty>Loading…</Empty>;
 
   const fold = (key: string) => setFolded((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key]));
+  const blog = sub !== null && shelf.blogs?.includes(sub) ? sub : null;
   const open = sub !== null && shelf.subcategories.includes(sub) ? sub : null;
   const here = open ? shelf.topics.filter((t) => t.sub === open) : shelf.topics;
   const queued = here.filter((t) => t.place === 'queue').length;
   const minutes = here.reduce((n, t) => n + t.minutes, 0);
-  const loose = shelf.topics.filter((t) => !t.sub);
+  // The posts of a blog are listed by Blogs; anything else kept with them is a normal topic.
+  const topics = shelf.topics.filter((t) => !t.post);
+  const loose = topics.filter((t) => !t.sub);
   const groups: [string, Topic[]][] = open ? [['', here]]
-    : [...(loose.length ? [[shelf.subcategories.length ? NONE : '', loose] as [string, Topic[]]] : []), ...shelf.subcategories.map((s): [string, Topic[]] => [s, shelf.topics.filter((t) => t.sub === s)])];
+    : [...(loose.length ? [[shelf.subcategories.length ? NONE : '', loose] as [string, Topic[]]] : []), ...shelf.subcategories.map((s): [string, Topic[]] => [s, topics.filter((t) => t.sub === s)])];
   const saveSubs = (names: string[]) => app.attempt(async () => { await api('PATCH', `/categories/${shelf.id}`, { subcategories: names }); await load(); return true; });
   const create = async (name: string) => {
     if (naming === 'sub') {
@@ -62,7 +66,8 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
               return (
                 <div key={s.id} className="rail-cat">
                   {s.subcategories.length > 0 && <button className="rail-fold" aria-expanded={shown} aria-label={`Subcategories of ${s.name}`} onClick={() => fold(`rail${s.id}`)}><Chevron open={shown} /></button>}
-                  <a href={to(s.id)} aria-current={s === shelf && !open ? 'page' : undefined} data-here={s === shelf || undefined}><span className="grow">{s.name}</span>{s.topics.length > 0 && <span className="count">{s.topics.length}</span>}</a>
+                  <a href={to(s.id)} aria-current={s === shelf && !open && !blog ? 'page' : undefined} data-here={s === shelf || undefined}><span className="grow">{s.name}</span>{s.topics.length > 0 && !s.blogs && <span className="count">{s.topics.length}</span>}</a>
+                  {s === shelf && s.blogs?.map((name) => <a key={name} className="rail-sub" href={to(s.id, name)} aria-current={blog === name ? 'page' : undefined}><span className="grow">{name}</span></a>)}
                   {shown && s.subcategories.map((name) => <a key={name} className="rail-sub" href={to(s.id, name)} aria-current={s === shelf && open === name ? 'page' : undefined}><span className="grow">{name}</span><span className="count">{s.topics.filter((t) => t.sub === name).length || ''}</span></a>)}
                 </div>
               );
@@ -72,7 +77,12 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
         {naming !== 'category' && <button className="text-link" onClick={() => setNaming('category')}>New category</button>}
       </nav>
 
-      <div className="shelf">
+      {shelf.blogs && !open ? <div className="shelf">
+        <Blogs key={blog ?? ''} title={shelf.name} from={blog} all={to(shelf.id)} changed={load} />
+        {naming === 'category' && <NameBox label={`Name a category in ${shelf.area}`} create={create} cancel={() => setNaming(null)} />}
+        {shelf.paused && <p className="banner warn">This category is paused, so nothing in it is offered. <a href="#/settings/areas">Change that in Settings</a></p>}
+        {!blog && topics.length > 0 && groups.map(([name, list]) => <Group key={name} name={name || 'Other topics'} topics={list} shelf={shelf} open={!folded.includes(`${shelf.id}/${name}`)} fold={() => fold(`${shelf.id}/${name}`)} reload={load} />)}
+      </div> : <div className="shelf">
         <div className="head">
           <div>{open && <a className="crumb" href={to(shelf.id)}>{shelf.name} /</a>}<h1>{open ?? shelf.name}</h1>
             <p className="muted">{here.length ? `${here.length} topic${here.length === 1 ? '' : 's'}${minutes ? `, ${humanDuration(minutes * MINUTE)} ${here.every((t) => t.minutes) ? 'left' : 'estimated so far'}` : ''}${queued ? `. ${queued} in your queue` : ''}` : 'Nothing saved here yet'}</p></div>
@@ -83,7 +93,7 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
         {groups.length === 0 || (open && !here.length) ? <div className="sheet empty-shelf"><h2>No topics here yet</h2><p className="muted">Add the first one in the box below. It stays here until you queue it.</p>{open && <button className="text-link danger" onClick={() => void saveSubs(shelf.subcategories.filter((s) => s !== open)).then((ok) => { if (ok) location.hash = to(shelf.id); })}>Remove this subcategory</button>}</div>
           : groups.map(([name, topics]) => <Group key={name} name={name} topics={topics} shelf={shelf} open={!folded.includes(`${shelf.id}/${name}`)} fold={() => fold(`${shelf.id}/${name}`)} reload={load} />)}
         {!open && shelf.doneCount > 0 && <details><summary>Finished ({shelf.doneCount})</summary><ul className="list">{shelf.done.map((t) => <li key={t.key} className="item muted">{t.title}</li>)}</ul></details>}
-      </div>
+      </div>}
     </div>
   );
 }

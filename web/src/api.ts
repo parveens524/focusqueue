@@ -29,7 +29,7 @@ export type { Article } from '../../server/reading.ts';
 export type ReadingView = ReturnType<typeof viewReading>;
 export interface State { focus: FocusView; today: DayView['totals'] }
 export interface AreaRow { id: number; name: string; priority: import('../../server/context.ts').Priority | null; paused: boolean; archived: boolean; follow: import('../../server/context.ts').Follow | null }
-export interface Catalog { areas: AreaRow[]; categories: (Category & { starterSteps: string[] })[]; suggested: { name: string; categories: string[] }[]; goals: { id: number; title: string }[] }
+export interface Catalog { areas: AreaRow[]; categories: (Category & { starterSteps: string[]; blogs: boolean })[]; suggested: { name: string; categories: string[] }[]; goals: { id: number; title: string }[] }
 
 export class ApiError extends Error {
   code: string;

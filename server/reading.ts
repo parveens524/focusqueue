@@ -126,9 +126,10 @@ function store(ctx: Ctx, s: ReadingSource, e: Entry): boolean {
 export interface Article { id: number; publisher: string; title: string; url: string; publishedAt: number | null; fetchedAt: number; state: 'unread' | 'read' | 'dismissed' }
 const shape = (a: Row): Article => ({ id: a.id, publisher: a.publisher, title: a.title, url: a.url, publishedAt: a.published_at, fetchedAt: a.fetched_at, state: a.state });
 
-/** Posts the user put first, in order. IDs that are read or already a task are skipped when shown. */
+/** Posts the user put first, in order. IDs that are read or in the queue are skipped when shown. */
 const NEXT = 'readingNext';
-const WAITING = "state = 'unread' AND NOT EXISTS (SELECT 1 FROM task t WHERE t.source_url = article.url)";
+/** A post put back in its category keeps its task, and waits again. */
+const WAITING = "state = 'unread' AND NOT EXISTS (SELECT 1 FROM task t WHERE t.source_url = article.url AND NOT (t.status = 'open' AND t.shelved = 1))";
 
 /** What to read, in order: the user's own choices, then the newest posts. `offTopic` posts are never suggested. */
 export function readingList(ctx: Ctx): { next: Article[]; latest: Article[]; offTopic: Article[] } {
@@ -164,7 +165,7 @@ export type Move = 'top' | 'up' | 'down' | 'remove';
 export function orderArticle(ctx: Ctx, id: number, to: Move): void {
   ctx.db.tx(() => {
     const a = getArticle(ctx, id);
-    if (!ctx.db.get(`SELECT 1 FROM article WHERE id = ? AND ${WAITING}`, id)) throw new AppError(409, 'article_taken', `“${a.title}” is already a task, read or skipped`);
+    if (!ctx.db.get(`SELECT 1 FROM article WHERE id = ? AND ${WAITING}`, id)) throw new AppError(409, 'article_taken', `“${a.title}” is already in your queue, read or skipped`);
     const order = readingList(ctx).next.map((x) => x.id);
     const at = order.indexOf(id);
     if (at >= 0) order.splice(at, 1);
@@ -189,7 +190,7 @@ export function addArticle(ctx: Ctx, p: { url: string; title: string }): Article
   bare.search = '';
   return ctx.db.tx(() => {
     const old = ctx.db.get('SELECT id FROM article WHERE url IN (?, ?)', u.href, bare.href);
-    if (old && ctx.db.get('SELECT 1 FROM task WHERE source_url = (SELECT url FROM article WHERE id = ?)', old.id)) throw new AppError(409, 'article_taken', 'You have already read this post, or it is a task');
+    if (old && ctx.db.get('SELECT 1 FROM task WHERE source_url = (SELECT url FROM article WHERE id = ?) AND NOT (status = \'open\' AND shelved = 1)', old.id)) throw new AppError(409, 'article_taken', 'You have already read this post, or it is in your queue');
     if (old) ctx.db.run("UPDATE article SET state = 'unread' WHERE id = ?", old.id);
     const publisher = ctx.settings.reading.sources.find((s) => u.href.startsWith(s.url))?.name ?? site(u.href);
     const id = old?.id ?? ctx.db.insert('article', { publisher, title: title.slice(0, 300), norm_title: normalize(title), url: u.href, published_at: null, fetched_at: ctx.now(), topics: '[]' });

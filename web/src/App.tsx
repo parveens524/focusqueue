@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, newId, type ActionOptions, type Action, type Catalog, type State } from './api.ts';
-import { Blogs } from './Blogs.tsx';
 import { Capture } from './Capture.tsx';
 import { AddTopics, Categories } from './Categories.tsx';
 import { DayPlan } from './DayPlan.tsx';
@@ -28,6 +27,14 @@ function Running() {
   const t = f.current!;
   const now = useClock(true);
   return <a href="#/" className={`pill-now a-${hue(t.area)}`} title={`Back to ${t.title}`}><span className="sr-only">Back to the running task, </span><span className="dot" aria-hidden="true" />{clock(t.trackedMs + Math.max(0, now - f.now))}</a>;
+}
+
+/** Older links lead to the category the posts live in. */
+function ToBlogs() {
+  const { catalog, reloadCatalog } = useApp();
+  const id = catalog.categories.find((c) => c.blogs)?.id;
+  useEffect(() => { if (id) location.replace(`#/categories/${id}`); else void reloadCatalog(); /* eslint-disable-next-line */ }, [id]);
+  return <p className="empty">Blogs are turned on in <a href="#/settings/reading">Settings, Reading</a>.</p>;
 }
 
 export function App() {
@@ -151,10 +158,10 @@ export function App() {
   const sub = part ? decoded(part) : null;
   const { focus, today } = app.state;
   const ended = focus.state === 'suspended';
-  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} sub={sub} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews /> : view === 'blogs' ? <Blogs />
+  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} sub={sub} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews /> : view === 'blogs' ? <ToBlogs />
     : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'day'} /> : view === 'edit' ? <Editor key={place} kind={arg ?? ''} id={part} /> : <Focus />;
   const pill = !!focus.current?.running && view !== '';
-  const box = view === 'categories' && arg ? <AddTopics key={`${arg}/${part}`} id={Number(arg)} sub={sub} /> : view === 'edit' || view === 'settings' || (view === 'plans' && arg) ? null : <Capture tries={view === ''} />;
+  const box = view === 'categories' && catalog?.categories.some((c) => c.blogs && c.id === Number(arg)) ? null : view === 'categories' && arg ? <AddTopics key={`${arg}/${part}`} id={Number(arg)} sub={sub} /> : view === 'edit' || view === 'settings' || (view === 'plans' && arg) ? null : <Capture tries={view === ''} />;
   const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{!!count && <span>{count}</span>}</a>;
   const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
   return (
@@ -162,7 +169,7 @@ export function App() {
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <header className="top">
         <a className="brand" href="#/"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="9" /><path d="M11 6v5l3 2" /></svg>FocusQueue</a>
-        <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('categories', 'Categories')}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('blogs', 'Blogs')}{link('settings', 'Settings')}</nav>
+        <nav aria-label="Main">{link('', 'Focus')}{link('queue', 'Queue', focus.counts.eligible)}{link('categories', 'Categories')}{link('today', 'Today', today.completed)}{link('reviews', 'Reviews', focus.counts.reviewsDue)}{link('settings', 'Settings')}</nav>
         <div className="top-day">
           {pill ? <Running /> : <span className="wide-only">{zoned({ weekday: 'short' })} {zoned({ day: 'numeric', month: 'short' })}, {zoned({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>}
           <a href="#/day" className={pill ? 'wide-only' : undefined} aria-current={view === 'day' ? 'page' : undefined}>Plan day</a>

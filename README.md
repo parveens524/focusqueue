@@ -23,7 +23,7 @@ After the first build, `npm start` is enough.
 - **Categories.** Every category holds as many topics as you like, for example 20 under System design. Pull the ones you want into the queue, and put them back at any time. Focus only offers what is in the queue. Paste a list there to add topics without queueing them, and group them into subcategories such as Building blocks.
 - **Focus.** One card, with the reason it was chosen. Shortcuts: `S` start or pause, `D` done, `L` not now, `B` blocked, `N` after the next task.
 - **Queue.** Everything else, in order, and why anything is held back. Click a task for its priority, steps and other actions. To focus on only a few, use **Select several tasks** under More filters and plans.
-- **Blogs.** One engineering post a day, from blogs such as Netflix, Cloudflare and Martin Fowler. The newest comes first. Choose **Read next** to put a post ahead of the others, and use the arrows to order them. Until you start today's post, **Read today** swaps it for another. Turn blogs on in one click, or add a post by its link for blogs without a feed.
+- **Engineering blogs.** A category that adds one post a day to your queue, from blogs such as Netflix, Cloudflare and Martin Fowler, each listed under it. The newest comes first. **Queue** adds more posts, and **Queued** puts one back. Choose **Read next** to put a post ahead of the others, and use the arrows to order them. Until you start today's post, **Read today** swaps it for another. Turn blogs on in one click, or add a post by its link for blogs without a feed.
 - **Today.** What you finished, deferred and missed, with Markdown and CSV export.
 - **Settings.** Routines and how your day runs, areas, interviews, daily targets, reading sources, Claude and backups.
 
