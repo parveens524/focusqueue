@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AreaRow, type Article, type Category, type DailyView, type Interview, type Routine, type Settings as S, type State } from './api.ts';
+import { api, type AreaRow, type Category, type DailyView, type Interview, type Routine, type Settings as S, type State } from './api.ts';
 import { daysText } from './Editor.tsx';
 import { ZoneInput } from './Setup.tsx';
 import { StepEditor } from './Steps.tsx';
@@ -263,7 +263,7 @@ function Daily() {
           {(t.kind === 'custom' || t.kind === 'reading') && <TargetSteps t={t} save={(steps) => save(t.id, { steps })} />}
           {t.kind === 'design' && <label className="check"><input type="checkbox" checked={!!t.catalogApproved} onChange={(e) => void save(t.id, { catalogApproved: e.target.checked })} /> When nothing is queued, add an exercise from the local catalog</label>}
           {t.kind === 'topic' && <p className="small muted">Takes the next ready card from the topics you added.</p>}
-          {t.kind === 'reading' && <p className="small"><a href="#/settings/reading">Choose sources and topics</a></p>}
+          {t.kind === 'reading' && <p className="small"><a href="#/blogs">Choose what to read next</a>, or <a href="#/settings/reading">choose blogs and topics</a></p>}
         </section>
       ))}
     </>
@@ -280,7 +280,7 @@ function TargetSteps({ t, save }: { t: S['daily'][number]; save: (steps: string[
 
 function Reading() {
   const app = useApp();
-  const [r, setR] = useState<(S['reading'] & { articles: Article[] }) | null>(null);
+  const [r, setR] = useState<S['reading'] | null>(null);
   const [checking, setChecking] = useState('');
   const load = useCallback(async () => { const x = await app.attempt(() => api('GET', '/reading')); if (x) setR(x); /* eslint-disable-next-line */ }, []);
   useEffect(() => { void load(); }, [load]);
@@ -297,22 +297,18 @@ function Reading() {
   const change = (n: number, patch: object) => void save({ sources: r.sources.map((s, i) => (i === n ? { ...s, ...patch } : s)) });
   return (
     <>
-      <p className="muted">Titles and links come from each site’s own feed, once a day. A source turns on after its feed passes a check.</p>
-      <Field label="Topics" hint="An article is suggested only if it matches one of these."><TagInput value={r.topics} onChange={(topics) => void save({ topics })} /></Field>
+      <p className="muted">Titles and links come from each site’s own feed, once a day. A blog turns on after its feed passes a check. <a href="#/blogs">Choose what to read next</a></p>
+      <Field label="Topics" hint="Blogs marked “Only my topics” suggest a post only if it matches one of these."><TagInput value={r.topics} onChange={(topics) => void save({ topics })} /></Field>
       <ul className="list">{r.sources.map((s, n) => (
         <li key={s.name} className="item block">
           <div className="row between"><label className="check"><input type="checkbox" checked={s.enabled} disabled={!s.verifiedAt} onChange={(e) => change(n, { enabled: e.target.checked })} /><strong>{s.name}</strong></label>
             <span className="inline"><a href={s.url} target="_blank" rel="noreferrer noopener">Open site</a><button disabled={!s.feedUrl || !!checking} onClick={() => refresh({ verify: s.name }, s.name)}>{checking === s.name ? 'Checking…' : 'Check feed'}</button></span></div>
           <Field label="Feed URL"><input defaultValue={s.feedUrl ?? ''} onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== s.feedUrl) change(n, { feedUrl: v, verifiedAt: null, enabled: false }); }} /></Field>
+          {s.feedUrl && <label className="check"><input type="checkbox" checked={!!s.topicsOnly} onChange={(e) => change(n, { topicsOnly: e.target.checked })} /> Only my topics</label>}
           <p className="small muted">{s.verifiedAt ? `Checked ${formatWhen(s.verifiedAt, app.state.focus.zone)}` : 'Not checked yet'}{s.note && ` · ${s.note}`}</p>
         </li>
       ))}</ul>
-      <button onClick={() => refresh({ force: true }, 'all')} disabled={!!checking}>Refresh now</button>
-      <h2>Articles</h2>
-      {r.articles.length === 0 ? <Empty>No articles yet. Check a feed above.</Empty> : <ul className="list">{r.articles.map((a) => (
-        <li key={a.id} className="item"><div className="grow">{safeLink(a.url) ? <a href={a.url} target="_blank" rel="noreferrer noopener">{a.title}</a> : a.title}<p className="small muted">{a.publisher} · {a.state}</p></div>
-          {a.state === 'unread' && <button className="quiet" onClick={() => void app.attempt(async () => { await api('PATCH', `/articles/${a.id}`, { state: 'dismissed' }); await load(); })}>Dismiss</button>}</li>
-      ))}</ul>}
+      <div className="row"><button onClick={() => refresh({ verifyAll: true }, 'all')} disabled={!!checking}>{checking === 'all' ? 'Checking…' : 'Check and turn on all'}</button></div>
     </>
   );
 }

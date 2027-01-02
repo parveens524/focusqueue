@@ -32,6 +32,7 @@ scheduler, every minute ── startScheduler ───────────�
 - **Subcategories are labels.** They and a category's starter steps live in the `setting` table, as `subcategories:<id>` and `starterSteps:<id>`. They only arrange the Categories screen and fill in new tasks, so ranking never reads them and older versions can still open the database.
 - **Retries are safe.** Every write carries a command ID. Its result is stored in the same transaction, so a repeat returns the stored result.
 - **History is events.** Undo marks events as reversed rather than deleting them, so past days stay explainable.
+- **One post a day, newest first.** The posts a user puts first are kept in order in the `readingNext` setting, and everything else follows by publication date. Swapping today's post rewrites the open task instead of adding one, so the replaced post returns to the list. Posts from blogs marked `topicsOnly` are suggested only if they match a topic.
 - **Time.** Instants are UTC milliseconds. Dates are local to the configured zone. Each event keeps the local date it happened on.
 - **Launch, wake and midnight are one path.** `reconcile` is idempotent and brings routines, reviews and slots up to date.
 - **A gap is not work.** If the server misses its heartbeat for over five minutes while a timer runs, the time after the last heartbeat is excluded until the user counts it.
