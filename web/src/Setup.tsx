@@ -3,8 +3,8 @@ import { api, type State } from './api.ts';
 import { Field, useApp } from './ui.tsx';
 
 export const ZONES = Intl.supportedValuesOf('timeZone').concat('UTC').filter((z, i, a) => a.indexOf(z) === i);
-export const ZoneInput = ({ value, onChange }: { value: string; onChange: (z: string) => void }) => <>
-  <input list="zones" required value={value} onChange={(e) => onChange(e.target.value)} />
+export const ZoneInput = ({ value, onChange, label }: { value: string; onChange: (z: string) => void; label?: string }) => <>
+  <input list="zones" aria-label={label} required value={value} onChange={(e) => onChange(e.target.value)} />
   <datalist id="zones">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
 </>;
 

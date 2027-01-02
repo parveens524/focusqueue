@@ -26,4 +26,4 @@ Everything else: `server/`, `web/`, `templates/`, `tests/`, `docs/`, `scripts/`,
 
 1. Agents and scripts change tasks through `fq.mjs` or the HTTP API, never by writing to the database.
 2. A schema change adds a migration in `server/db.ts` and raises `SCHEMA_VERSION`. It never drops user data.
-3. Nothing in the user layer leaves this computer, except the planning payload that Settings > Claude describes, and only while that is on.
+3. Nothing in the user layer leaves this computer, except the planning payload that Settings > General describes, and only while that is on.

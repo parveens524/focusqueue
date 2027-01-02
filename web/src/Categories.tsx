@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Blogs } from './Blogs.tsx';
 import { api, newId, type Shelf, type State, type Topic } from './api.ts';
+import { Archived, AreaLink, CategoryTools, NewCategory } from './CategorySettings.tsx';
 import { moveTopics } from './move.ts';
 import { Dot, Empty, formatWhen, hue, useApp } from './ui.tsx';
 import { humanDuration, MINUTE } from '../../server/time.ts';
@@ -45,15 +46,9 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
   const groups: [string, Topic[]][] = open ? [['', here]]
     : [...(loose.length ? [[shelf.subcategories.length ? NONE : '', loose] as [string, Topic[]]] : []), ...shelf.subcategories.map((s): [string, Topic[]] => [s, topics.filter((t) => t.sub === s)])];
   const saveSubs = (names: string[]) => app.attempt(async () => { await api('PATCH', `/categories/${shelf.id}`, { subcategories: names }); await load(); return true; });
-  const create = async (name: string) => {
-    if (naming === 'sub') {
-      if (await saveSubs([...shelf.subcategories, name])) location.hash = to(shelf.id, name);
-      return;
-    }
-    const areaId = app.catalog.categories.find((c) => c.id === shelf.id)!.areaId;
-    const r = await app.attempt(async () => { const x = await api<{ id: number }>('POST', '/categories', { name, areaId }); await app.reloadCatalog(); await load(); return x; });
-    if (r) location.hash = to(r.id);
-  };
+  const create = async (name: string) => { if (await saveSubs([...shelf.subcategories, name])) location.hash = to(shelf.id, name); };
+  const areaId = app.catalog.categories.find((c) => c.id === shelf.id)?.areaId ?? 0;
+  const paused = shelf.paused && <p className="banner warn">This category is paused, so nothing in it is offered. Choose “Edit category” to resume it, or select its area.</p>;
 
   return (
     <div className="shelves">
@@ -74,25 +69,26 @@ export function Categories({ id, sub }: { id: number | null; sub: string | null 
             })}
           </div>
         ))}
-        {naming !== 'category' && <button className="text-link" onClick={() => setNaming('category')}>New category</button>}
+        <button className="text-link" onClick={() => setNaming('category')}>New category</button>
       </nav>
 
+      {naming === 'category' && <NewCategory areaId={areaId} onClose={() => setNaming(null)} onAdded={(id) => { void load().then(() => { location.hash = to(id); }); }} />}
       {shelf.blogs && !open ? <div className="shelf">
-        <Blogs key={blog ?? ''} title={shelf.name} from={blog} all={to(shelf.id)} changed={load} />
-        {naming === 'category' && <NameBox label={`Name a category in ${shelf.area}`} create={create} cancel={() => setNaming(null)} />}
-        {shelf.paused && <p className="banner warn">This category is paused, so nothing in it is offered. <a href="#/settings/areas">Change that in Settings</a></p>}
+        <Blogs key={blog ?? ''} id={shelf.id} title={shelf.name} from={blog} all={to(shelf.id)} changed={load} />
+        {paused}
         {!blog && topics.length > 0 && groups.map(([name, list]) => <Group key={name} name={name || 'Other topics'} topics={list} shelf={shelf} open={!folded.includes(`${shelf.id}/${name}`)} fold={() => fold(`${shelf.id}/${name}`)} reload={load} />)}
       </div> : <div className="shelf">
         <div className="head">
-          <div>{open && <a className="crumb" href={to(shelf.id)}>{shelf.name} /</a>}<h1>{open ?? shelf.name}</h1>
+          <div>{open ? <a className="crumb" href={to(shelf.id)}>{shelf.name}</a> : <AreaLink id={shelf.id} />}<h2 className="shelf-title">{open ?? shelf.name}</h2>
             <p className="muted">{here.length ? `${here.length} topic${here.length === 1 ? '' : 's'}${minutes ? `, ${humanDuration(minutes * MINUTE)} ${here.every((t) => t.minutes) ? 'left' : 'estimated so far'}` : ''}${queued ? `. ${queued} in your queue` : ''}` : 'Nothing saved here yet'}</p></div>
-          {!open && naming !== 'sub' && shelf.name !== 'Inbox' && <button className="text-link" onClick={() => setNaming('sub')}>New subcategory</button>}
+          {!open && shelf.name !== 'Inbox' && <div className="shelf-tools"><CategoryTools id={shelf.id} />{naming !== 'sub' && <button className="text-link" onClick={() => setNaming('sub')}>New subcategory</button>}</div>}
         </div>
-        {naming && <NameBox key={naming} label={naming === 'sub' ? `Name a subcategory of ${shelf.name}` : `Name a category in ${shelf.area}`} create={create} cancel={() => setNaming(null)} />}
-        {shelf.paused && <p className="banner warn">This category is paused, so nothing in it is offered. <a href="#/settings/areas">Change that in Settings</a></p>}
+        {naming === 'sub' && <NameBox label={`Name a subcategory of ${shelf.name}`} create={create} cancel={() => setNaming(null)} />}
+        {paused}
         {groups.length === 0 || (open && !here.length) ? <div className="sheet empty-shelf"><h2>No topics here yet</h2><p className="muted">Add the first one in the box below. It stays here until you queue it.</p>{open && <button className="text-link danger" onClick={() => void saveSubs(shelf.subcategories.filter((s) => s !== open)).then((ok) => { if (ok) location.hash = to(shelf.id); })}>Remove this subcategory</button>}</div>
           : groups.map(([name, topics]) => <Group key={name} name={name} topics={topics} shelf={shelf} open={!folded.includes(`${shelf.id}/${name}`)} fold={() => fold(`${shelf.id}/${name}`)} reload={load} />)}
         {!open && shelf.doneCount > 0 && <details><summary>Finished ({shelf.doneCount})</summary><ul className="list">{shelf.done.map((t) => <li key={t.key} className="item muted">{t.title}</li>)}</ul></details>}
+        {!open && <Archived />}
       </div>}
     </div>
   );

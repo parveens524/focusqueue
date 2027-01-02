@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, newId, type Article, type ReadingView } from './api.ts';
+import { AreaLink, CategoryTools } from './CategorySettings.tsx';
+import { Sources } from './Sources.tsx';
 import { moveTopics, OUTSIDE } from './move.ts';
 import { Empty, Field, safeLink, shortDate, useApp } from './ui.tsx';
 import { localDate } from '../../server/time.ts';
 
 /** The category of blog posts: today's, the queued ones, the ones chosen to come next, then the newest. `from` shows one blog. */
-export function Blogs({ title, from, all: home, changed }: { title: string; from: string | null; all: string; changed: () => Promise<void> }) {
+export function Blogs({ id, title, from, all: home, changed }: { id: number; title: string; from: string | null; all: string; changed: () => Promise<void> }) {
   const app = useApp();
   const { focus } = app.state;
   const [v, setV] = useState<ReadingView | null>(null);
@@ -13,6 +15,7 @@ export function Blogs({ title, from, all: home, changed }: { title: string; from
   const [shown, setShown] = useState(20);
   const [every, setEvery] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [managing, setManaging] = useState(false);
   const load = useCallback(async () => { const r = await app.attempt(() => api<ReadingView>('GET', '/reading')); if (r) setV(r); /* eslint-disable-next-line */ }, []);
   useEffect(() => { void load(); }, [load, focus.revision]);
   if (!v) return <Empty>Loading…</Empty>;
@@ -63,8 +66,9 @@ export function Blogs({ title, from, all: home, changed }: { title: string; from
 
   return (
     <>
-      <div className="head"><div>{from && <a className="crumb" href={home}>{title} /</a>}<h1>{from ?? title}</h1><p className="muted">One post a day, newest first. Queue more if you like, or choose “Read next” to change the order.</p></div>
-        <div className="inline"><a className="text-link" href="#/settings/reading">{on.length} blog{on.length === 1 ? '' : 's'} on</a><button disabled={checking || !on.length} onClick={() => check({ force: true })}>{checking ? 'Fetching…' : 'Get new posts'}</button></div></div>
+      <div className="head"><div>{from ? <a className="crumb" href={home}>{title}</a> : <AreaLink id={id} />}<h2 className="shelf-title">{from ?? title}</h2><p className="muted">{managing ? 'Choose which blogs supply posts.' : 'One post a day joins your queue, newest first.'}</p></div>
+        <div className="shelf-tools">{managing ? <button className="soft" onClick={() => setManaging(false)}>Done</button> : <>{!from && <CategoryTools id={id} />}{!from && <button className="text-link" onClick={() => setManaging(true)}>Manage blogs</button>}<button className="text-link" disabled={checking || !on.length} onClick={() => check({ force: true })}>{checking ? 'Fetching…' : 'Get new posts'}</button></>}</div></div>
+      {managing ? <Sources v={v} changed={async (x) => { setV(x); await changed(); }} /> : <>
 
       {on.length === 0 && <section className="panel"><h2>Turn on your blogs</h2><p>This checks {v.sources.filter((s) => s.feedUrl).length} engineering blogs and turns on each one that answers.</p><button className="primary" disabled={checking} onClick={() => check({ verifyAll: true })}>{checking ? 'Checking…' : 'Turn on all blogs'}</button></section>}
 
@@ -103,6 +107,7 @@ export function Blogs({ title, from, all: home, changed }: { title: string; from
       {v.past.length > 0 && <details><summary>Read and skipped ({v.past.length})</summary><div className="sheet rows"><ul className="list">{v.past.map((a) => (
         <Post key={a.id} {...row(a)} button={a.state === 'dismissed' ? <button className="start" aria-label={`Bring back ${a.title}`} onClick={() => void send('PATCH', `/articles/${a.id}`, { state: 'unread' })}>Bring back</button> : <span className="muted">Read</span>} />
       ))}</ul></div></details>}
+      </>}
     </>
   );
 }
