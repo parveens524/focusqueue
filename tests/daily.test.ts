@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { crunchPlan, defineTarget, reconcileDaily, viewDaily } from '../server/daily.ts';
-import { viewFocus } from '../server/focus.ts';
+import { crunchPlan, defineTarget, queueArticle, readToday, viewReading, reconcileDaily, viewDaily } from '../server/daily.ts';
+import { moveTasks, viewFocus } from '../server/focus.ts';
 import { saveInterview } from '../server/interviews.ts';
-import { parseFeed, pickArticle, refresh, setArticleState, checkSource, type Fetcher } from '../server/reading.ts';
+import { addArticle, orderArticle, parseFeed, pickArticle, readingList, refresh, setArticleState, checkSource, type Fetcher } from '../server/reading.ts';
 import { rank } from '../server/selection.ts';
 import { patchTask } from '../server/tasks.ts';
 import { ist, world, type World } from './helpers.ts';
@@ -160,8 +160,16 @@ const FEED = `<?xml version="1.0"?><rss><channel>
 </channel></rss>`;
 const serve = (body: string, status = 200, headers = {}): Fetcher => async () => new Response(status >= 300 ? null : body, { status, headers });
 
+/** Suggests only posts that match a topic, for one blog. */
+const topicsOnly = (w: World, name: string) => {
+  const reading = w.ctx.settings.reading;
+  reading.sources.find((s) => s.name === name)!.topicsOnly = true;
+  w.ctx.saveSettings({ reading });
+};
+
 test('T31 reading uses a relevant cached article, or leaves the slot empty', async () => {
   const w = world();
+  topicsOnly(w, 'Cloudflare Blog');
   only(w, 'reading');
   assert.equal(slot(w, 'reading').reason, 'No matching article');
   const [r] = await refresh(w.ctx, serve(FEED), { verify: 'Cloudflare Blog' });
@@ -191,7 +199,7 @@ test('reading waits first during an interview crunch', async () => {
 
 test('feeds: cross-site redirects, junk and private addresses are refused', async () => {
   const w = world();
-  const source = w.ctx.settings.reading.sources[1]!;
+  const source = w.ctx.settings.reading.sources.find((s) => s.name === 'Cloudflare Blog')!;
   const [r] = await refresh(w.ctx, serve('', 302, { location: 'http://169.254.169.254/' }), { verify: source.name });
   assert.equal(r!.error, 'redirected to a different site');
   assert.throws(() => parseFeed('<html></html>', source), /not an RSS/);
@@ -204,9 +212,116 @@ test('feeds: cross-site redirects, junk and private addresses are refused', asyn
 
 test('dismissed articles never come back', async () => {
   const w = world();
+  topicsOnly(w, 'Cloudflare Blog');
   await refresh(w.ctx, serve(FEED), { verify: 'Cloudflare Blog' });
   setArticleState(w.ctx, pickArticle(w.ctx)!.id, 'dismissed');
   await refresh(w.ctx, serve(FEED), { force: true });
   assert.equal(pickArticle(w.ctx), null);
   assert.ok(viewFocus(w.ctx));
+});
+
+const post = (n: number, day: number) => `<item><title>Post ${n}</title><link>http://blog.cloudflare.com/p${n}</link><pubDate>${new Date(Date.UTC(2026, 11, day)).toUTCString()}</pubDate></item>`;
+const posts = (...days: number[]) => `<rss><channel>${days.map((d, n) => post(n + 1, d)).join('')}</channel></rss>`;
+const titles = (w: World) => { const l = readingList(w.ctx); return [l.next.map((a) => a.title), l.latest.map((a) => a.title)]; };
+const idOf = (w: World, title: string): number => w.ctx.db.get('SELECT id FROM article WHERE title = ?', title)!.id;
+
+test('reading: newest first, and the order the user sets wins', async () => {
+  const w = world();
+  only(w, 'reading');
+  await refresh(w.ctx, serve(posts(20, 24, 22, 10)), { verify: 'Cloudflare Blog' });
+  assert.deepEqual(titles(w), [[], ['Post 2', 'Post 3', 'Post 1', 'Post 4']]);
+  assert.equal(slot(w, 'reading').title, 'Read “Post 2”');
+
+  orderArticle(w.ctx, idOf(w, 'Post 4'), 'top');
+  orderArticle(w.ctx, idOf(w, 'Post 1'), 'top');
+  orderArticle(w.ctx, idOf(w, 'Post 1'), 'down');
+  assert.deepEqual(titles(w), [['Post 4', 'Post 1'], ['Post 3']]);
+  assert.throws(() => orderArticle(w.ctx, idOf(w, 'Post 3'), 'up'), /Up next first/);
+  assert.throws(() => orderArticle(w.ctx, idOf(w, 'Post 2'), 'top'), /already in your queue/);
+  assert.equal(slot(w, 'reading').title, 'Read “Post 2”', 'today keeps its post');
+
+  w.current();
+  w.do('done');
+  assert.equal(slot(w, 'reading').status, 'done', 'one a day');
+  w.at('2026-12-30', '09:00');
+  assert.equal(slot(w, 'reading').title, 'Read “Post 4”');
+  orderArticle(w.ctx, idOf(w, 'Post 1'), 'remove');
+  assert.deepEqual(titles(w), [[], ['Post 3', 'Post 1']]);
+});
+
+test('reading: today’s post can be swapped until it is started', async () => {
+  const w = world();
+  only(w, 'reading');
+  await refresh(w.ctx, serve(posts(20, 24, 22)), { verify: 'Cloudflare Blog' });
+  const task = slot(w, 'reading').taskId;
+  assert.deepEqual(readToday(w.ctx, idOf(w, 'Post 1')), { today: true, replaced: idOf(w, 'Post 2') });
+  const s = slot(w, 'reading');
+  assert.equal(s.title, 'Read “Post 1”');
+  assert.equal(w.ctx.db.get('SELECT shelved FROM task WHERE id = ?', task!)!.shelved, 1);
+  assert.deepEqual(titles(w), [[], ['Post 2', 'Post 3']], 'the replaced post is back in its place');
+  w.current();
+  w.do('start');
+  assert.throws(() => readToday(w.ctx, idOf(w, 'Post 3')), /already started “Post 1”/);
+  w.do('done');
+  assert.equal(readToday(w.ctx, idOf(w, 'Post 3')).today, false, 'the day is done, so it comes next');
+  assert.deepEqual(titles(w), [['Post 3'], ['Post 2']]);
+});
+
+test('reading: a post added by link goes first and is never fetched', () => {
+  const w = world();
+  const a = addArticle(w.ctx, { url: 'https://www.anthropic.com/engineering/some-post#top', title: ' Some  post ' });
+  assert.deepEqual([a.title, a.publisher, a.url], ['Some post', 'Anthropic Engineering', 'https://www.anthropic.com/engineering/some-post']);
+  assert.equal(pickArticle(w.ctx)!.id, a.id);
+  assert.equal(addArticle(w.ctx, { url: a.url, title: 'Again' }).id, a.id);
+  assert.throws(() => addArticle(w.ctx, { url: 'http://127.0.0.1/x', title: 'x' }), /public https/);
+  assert.throws(() => addArticle(w.ctx, { url: 'javascript:alert(1)', title: 'x' }), /public https/);
+});
+
+test('reading: checking every blog keeps a working one on through a bad connection', async () => {
+  const w = world();
+  await refresh(w.ctx, serve(posts(20)), { verify: 'Cloudflare Blog' });
+  await refresh(w.ctx, serve('', 503), { verifyAll: true });
+  const on = w.ctx.settings.reading.sources.filter((s) => s.enabled);
+  assert.deepEqual(on.map((s) => [s.name, s.note]), [['Cloudflare Blog', 'Last check failed: HTTP 503']]);
+});
+
+test('reading: blogs added by a newer version join a saved list', () => {
+  const w = world();
+  const { topics, sources } = w.ctx.settings.reading;
+  const { topicsOnly: _, ...stripe } = sources.find((s) => s.name === 'Stripe Engineering')!;
+  w.ctx.saveSettings({ reading: { topics, sources: [{ ...stripe, enabled: true }] } });
+  const now = w.ctx.settings.reading.sources;
+  assert.equal(now.length, sources.length);
+  assert.deepEqual([now[0]!.name, now[0]!.enabled, now[0]!.topicsOnly], ['Stripe Engineering', true, true]);
+});
+
+test('reading: posts live in their own category and can be queued and put back', async () => {
+  const w = world();
+  only(w, 'reading');
+  await refresh(w.ctx, serve(posts(20, 24, 22)), { verify: 'Cloudflare Blog' });
+  const first = slot(w, 'reading').taskId!;
+  const category = () => w.ctx.db.get('SELECT c.name FROM task t JOIN category c ON c.id = t.category_id WHERE t.id = ?', first)!.name;
+  assert.equal(category(), 'Inbox', 'nothing is added before setup');
+  w.ctx.saveSettings({ setupDone: true });
+  reconcileDaily(w.ctx);
+  reconcileDaily(w.ctx);
+  assert.equal(category(), 'Engineering blogs', 'an open post moves along');
+  assert.equal(w.count("category WHERE name = 'Engineering blogs'"), 1);
+
+  const { taskId } = queueArticle(w.ctx, idOf(w, 'Post 1'), 'queue-1');
+  assert.equal(queueArticle(w.ctx, idOf(w, 'Post 1'), 'queue-1').taskId, taskId, 'a retry adds nothing');
+  assert.deepEqual(viewReading(w.ctx).queued.map((a) => a.title), ['Post 1']);
+  assert.ok(order(w).concat(w.current()!).includes('Read “Post 1”'));
+  assert.deepEqual(titles(w), [[], ['Post 3']]);
+
+  moveTasks(w.ctx, { taskIds: [taskId], to: 'category' });
+  assert.deepEqual(titles(w), [[], ['Post 3', 'Post 1']], 'it waits in the list again');
+  assert.equal(queueArticle(w.ctx, idOf(w, 'Post 1')).taskId, taskId, 'and keeps its task');
+  assert.equal(slot(w, 'reading').taskId, first, 'the daily post is unchanged');
+
+  w.do('choose', { confirm: true }, first);
+  w.do('done');
+  assert.equal(slot(w, 'reading').status, 'done');
+  w.at('2026-12-30', '09:00');
+  assert.equal(slot(w, 'reading').taskId, taskId, 'a queued post is the next daily one');
 });

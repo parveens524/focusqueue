@@ -8,12 +8,12 @@ import { dailyBackup, listBackups, manualBackup, restoreByName } from './backup.
 import { applyCommand, capture, preview } from './capture.ts';
 import { AppError, Ctx, PRIORITIES, type Settings } from './context.ts';
 import { viewDayPlan } from './dayplan.ts';
-import { crunchPlan, defineTarget, reconcileDaily, viewDaily } from './daily.ts';
+import { blogsCategory, crunchPlan, defineTarget, ensureBlogs, queueArticle, readToday, reconcileDaily, viewDaily, viewReading } from './daily.ts';
 import { act, addToDay, focusSelection, heartbeat, moveTasks, reconcile, skipDay, startDay, undoAdd, viewFocus, viewQueue } from './focus.ts';
 import { range, toCsv, toMarkdown, viewDay } from './history.ts';
 import { listInterviews, saveInterview } from './interviews.ts';
 import { acceptPlan, addTopicCategories, autoKeys, catalogPlan, discardPlan, extendGoal, getCapture, listPlans, saveDraft, viewPlan } from './plans.ts';
-import { checkSource, listArticles, refresh, setArticleState, type Fetcher } from './reading.ts';
+import { addArticle, checkSource, orderArticle, refresh, setArticleState, type Fetcher } from './reading.ts';
 import { listReviews, patchFollow, recordAttempt } from './reviews.ts';
 import { listRoutines, previewDates, saveRoutine } from './routines.ts';
 import { readFocus } from './selection.ts';
@@ -95,7 +95,7 @@ const Body = {
     backup: z.object({ daily: z.boolean(), keep: z.number().int().min(1).max(90) }),
     reading: z.object({
       topics: z.array(str(60)).max(30),
-      sources: z.array(z.object({ name: str(80).min(1), url: str(500), feedUrl: str(500).nullable(), enabled: z.boolean(), verifiedAt: z.number().nullable(), note: str() })).max(30),
+      sources: z.array(z.object({ name: str(80).min(1), url: str(500), feedUrl: str(500).nullable(), enabled: z.boolean(), verifiedAt: z.number().nullable(), note: str(), topicsOnly: z.boolean().optional() })).max(50),
     }),
   }).partial(),
   target: z.object({ definition: str(200).nullable(), categoryId: id.nullable(), minutes, enabled: z.boolean(), label: str(60).min(1), catalogApproved: z.boolean(), steps }).partial(),
@@ -210,7 +210,7 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
   // Areas and categories -------------------------------------------------------
   app.get('/api/categories', () => ({
     areas: ctx.db.all('SELECT * FROM area ORDER BY position, id').map((a) => ({ id: a.id, name: a.name, priority: a.default_priority, paused: !!a.paused, archived: !!a.archived, follow: a.follow ? JSON.parse(a.follow) : null })),
-    categories: categories(ctx).map((c) => ({ ...c, starterSteps: starterSteps(ctx, c.id) })), suggested: SUGGESTED_AREAS.map((a) => ({ name: a.name, categories: a.categories })), goals: goals(),
+    categories: categories(ctx).map((c) => ({ ...c, starterSteps: starterSteps(ctx, c.id), blogs: c.id === blogsCategory(ctx) })), suggested: SUGGESTED_AREAS.map((a) => ({ name: a.name, categories: a.categories })), goals: goals(),
   }));
   app.get('/api/shelves', () => ({ shelves: viewShelves(ctx) }));
   app.post('/api/categories/:id/topics', (req) => {
@@ -281,13 +281,18 @@ export function buildApp(ctx: Ctx, opts: AppOptions = {}): FastifyInstance {
   app.get('/api/daily-plan', () => viewDaily(ctx));
   app.post('/api/daily-plan/reconcile', () => { reconcileDaily(ctx); return viewDaily(ctx); });
   app.patch('/api/daily-plan/:target', (req) => { defineTarget(ctx, (req.params as { target: string }).target, parse(Body.target, req.body)); return viewDaily(ctx); });
-  app.get('/api/reading', () => ({ ...ctx.settings.reading, articles: listArticles(ctx) }));
+  app.get('/api/reading', () => viewReading(ctx));
   app.post('/api/reading/refresh', async (req) => {
-    const results = await refresh(ctx, fetcher, parse(z.object({ verify: str(80), force: z.boolean() }).partial(), req.body));
+    const results = await refresh(ctx, fetcher, parse(z.object({ verify: str(80), verifyAll: z.boolean(), force: z.boolean() }).partial(), req.body));
     reconcileDaily(ctx);
-    return { results, ...ctx.settings.reading, articles: listArticles(ctx) };
+    return { results, ...viewReading(ctx) };
   });
-  app.patch('/api/articles/:id', (req) => { setArticleState(ctx, param(req), parse(z.object({ state: z.enum(['unread', 'read', 'dismissed']) }), req.body).state); return { ok: true }; });
+  const reading = () => { reconcileDaily(ctx); return viewReading(ctx); };
+  app.post('/api/articles', (req) => { addArticle(ctx, parse(z.object({ url: str(500).min(1), title: str(300).min(1) }), req.body)); return reading(); });
+  app.patch('/api/articles/:id', (req) => { setArticleState(ctx, param(req), parse(z.object({ state: z.enum(['unread', 'read', 'dismissed']) }), req.body).state); return reading(); });
+  app.post('/api/articles/:id/order', (req) => { orderArticle(ctx, param(req), parse(z.object({ to: z.enum(['top', 'up', 'down', 'remove']) }), req.body).to); return reading(); });
+  app.post('/api/articles/:id/queue', (req) => ({ result: queueArticle(ctx, param(req), parse(z.object({ commandId: command }), req.body).commandId), ...viewReading(ctx) }));
+  app.post('/api/articles/:id/today', (req) => ({ result: readToday(ctx, param(req), parse(z.object({ commandId: command }), req.body).commandId), ...viewReading(ctx) }));
 
   // Routines, reviews, history -------------------------------------------------------
   app.get('/api/routines', () => ({ routines: listRoutines(ctx) }));
@@ -357,12 +362,13 @@ export function startScheduler(ctx: Ctx, fetcher: Fetcher = (url, init) => fetch
   const tick = () => {
     try {
       heartbeat(ctx);
-      reconcileDaily(ctx);
-      dailyBackup(ctx);
       if (refreshed !== ctx.today()) {
         refreshed = ctx.today();
-        void refresh(ctx, fetcher).then(() => reconcileDaily(ctx)).catch(() => {});
-      }
+        ensureBlogs(ctx);
+        // New posts come first, so that the day's reading is chosen from them.
+        void refresh(ctx, fetcher).catch(() => {}).then(() => reconcileDaily(ctx)).catch((err) => console.error(`[focusqueue] scheduler: ${(err as Error).name}`));
+      } else reconcileDaily(ctx);
+      dailyBackup(ctx);
     } catch (err) {
       console.error(`[focusqueue] scheduler: ${(err as Error).name}`);
     }

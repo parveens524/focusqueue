@@ -158,3 +158,20 @@ test('the review count covers due and overdue reviews only', () => {
   w.at('2026-12-31', '09:00');
   assert.equal(viewFocus(w.ctx).counts.reviewsDue, 1);
 });
+
+test('the reading routes return the new order and today’s post', async () => {
+  const w = world();
+  const feed = `<rss><channel>${[1, 2, 3].map((n) => `<item><title>Post ${n}</title><link>https://blog.cloudflare.com/p${n}</link><pubDate>${new Date(Date.UTC(2026, 11, 20 + n)).toUTCString()}</pubDate></item>`).join('')}</channel></rss>`;
+  const api = client(w.ctx, { fetcher: async () => new Response(feed) });
+  const on = await api('POST', '/api/reading/refresh', { verify: 'Cloudflare Blog' });
+  assert.equal(on.body.today.article.title, 'Post 3');
+  const [second, first] = on.body.latest;
+  const swapped = await api('POST', `/api/articles/${first.id}/today`, { commandId: 'swap-reading-1' });
+  assert.deepEqual([swapped.body.today.article.title, swapped.body.result.today], ['Post 1', true]);
+  assert.deepEqual(swapped.body.latest.map((a: any) => a.title), ['Post 3', 'Post 2']);
+  const next = await api('POST', `/api/articles/${second.id}/order`, { to: 'top' });
+  assert.deepEqual(next.body.next.map((a: any) => a.title), ['Post 2']);
+  const added = await api('POST', '/api/articles', { url: 'https://example.com/a', title: 'Mine' });
+  assert.deepEqual(added.body.next.map((a: any) => a.title), ['Mine', 'Post 2']);
+  assert.equal((await api('POST', '/api/articles', { url: 'https://localhost/a', title: 'x' })).status, 422);
+});

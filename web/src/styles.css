@@ -240,3 +240,4 @@ dialog::backdrop { background: rgb(29 36 51 / .4); }
 /* Too short to pin the add box: let the whole page scroll instead. */
 @media (max-height: 30rem) { #root { height: auto; min-height: 100dvh; overflow: visible; } .page { flex: 1 0 auto; overflow: visible; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.add-post { padding-block: 1.25rem; }

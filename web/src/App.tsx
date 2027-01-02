@@ -29,6 +29,14 @@ function Running() {
   return <a href="#/" className={`pill-now a-${hue(t.area)}`} title={`Back to ${t.title}`}><span className="sr-only">Back to the running task, </span><span className="dot" aria-hidden="true" />{clock(t.trackedMs + Math.max(0, now - f.now))}</a>;
 }
 
+/** Older links lead to the category the posts live in. */
+function ToBlogs() {
+  const { catalog, reloadCatalog } = useApp();
+  const id = catalog.categories.find((c) => c.blogs)?.id;
+  useEffect(() => { if (id) location.replace(`#/categories/${id}`); else void reloadCatalog(); /* eslint-disable-next-line */ }, [id]);
+  return <p className="empty">Blogs are turned on in <a href="#/settings/reading">Settings, Reading</a>.</p>;
+}
+
 export function App() {
   const [state, setState] = useState<State | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -150,10 +158,10 @@ export function App() {
   const sub = part ? decoded(part) : null;
   const { focus, today } = app.state;
   const ended = focus.state === 'suspended';
-  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} sub={sub} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews />
+  const page = view === 'queue' ? <Queue /> : view === 'day' ? <DayPlan /> : view === 'categories' ? <Categories id={arg ? Number(arg) : null} sub={sub} /> : view === 'today' ? <Today /> : view === 'reviews' ? <Reviews /> : view === 'blogs' ? <ToBlogs />
     : view === 'plans' ? <Plans id={arg ? Number(arg) : null} /> : view === 'settings' ? <Settings tab={arg ?? 'day'} /> : view === 'edit' ? <Editor key={place} kind={arg ?? ''} id={part} /> : <Focus />;
   const pill = !!focus.current?.running && view !== '';
-  const box = view === 'categories' && arg ? <AddTopics key={`${arg}/${part}`} id={Number(arg)} sub={sub} /> : view === 'edit' || view === 'settings' || (view === 'plans' && arg) ? null : <Capture tries={view === ''} />;
+  const box = view === 'categories' && catalog?.categories.some((c) => c.blogs && c.id === Number(arg)) ? null : view === 'categories' && arg ? <AddTopics key={`${arg}/${part}`} id={Number(arg)} sub={sub} /> : view === 'edit' || view === 'settings' || (view === 'plans' && arg) ? null : <Capture tries={view === ''} />;
   const link = (to: string, text: string, count?: number) => <a href={`#/${to}`} aria-current={view === to ? 'page' : undefined}>{text}{!!count && <span>{count}</span>}</a>;
   const zoned = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: focus.zone, ...o }).format(focus.now);
   return (

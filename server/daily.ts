@@ -1,12 +1,13 @@
 /** F12: daily targets, and the plan for an interview within 24 hours. */
 import { AppError, Ctx, type DailyTarget } from './context.ts';
 import type { Row } from './db.ts';
-import { reconcile } from './focus.ts';
+import { addToDay, joinDay, moveTasks, reconcile } from './focus.ts';
 import { boosting, label, matchInterview, minutesLeft, windowOf } from './interviews.ts';
 import { catalog, catalogItem } from './plans.ts';
-import { pickArticle } from './reading.ts';
+import { place } from './shelves.ts';
+import { getArticle, orderArticle, pastArticles, pickArticle, readingList, type Article } from './reading.ts';
 import { rank, readFocus, type Ranked } from './selection.ts';
-import { addDependency, categories, createTask, ensureInbox, findCategory, getTask } from './tasks.ts';
+import { addDependency, categories, createCategory, createTask, ensureInbox, findCategory, getTask } from './tasks.ts';
 import { HOUR } from './time.ts';
 
 type SlotStatus = 'planned' | 'done' | 'deferred' | 'empty' | 'needs_definition' | 'missed';
@@ -28,11 +29,13 @@ function everything(ctx: Ctx): Ranked[] {
 export function reconcileDaily(ctx: Ctx): void {
   ctx.db.tx(() => {
     const today = ctx.today();
+    ensureBlogs(ctx);
     const settings = ctx.settings;
     ctx.db.run("UPDATE daily_slot SET status = 'missed', reason = coalesce(reason, 'The day ended before this was finished') WHERE local_date < ? AND status IN ('planned','empty')", today);
     const targets = settings.daily.filter((t) => t.enabled);
     const used = new Set(ctx.db.all("SELECT task_id FROM daily_slot WHERE local_date = ? AND status = 'done' AND task_id IS NOT NULL", today).map((r) => r.task_id));
     const finished = ctx.db.all("SELECT DISTINCT t.* FROM event e JOIN task t ON t.id = e.task_id WHERE e.local_date = ? AND e.action IN ('done','review') AND e.reversed_by IS NULL AND t.kind <> 'followup' ORDER BY e.id", today);
+    for (const t of finished) if (t.source_url) ctx.db.run("UPDATE article SET state = 'read' WHERE url = ?", t.source_url);
     const crunch = crunchPlan(ctx);
     let ranked: Ranked[] | null = null;
     const eligible = () => (ranked ??= everything(ctx));
@@ -52,7 +55,6 @@ export function reconcileDaily(ctx: Ctx): void {
       if (hit) {
         used.add(hit.id);
         setSlot(ctx, today, target.id, 'done', hit.id, null);
-        if (hit.source_url) ctx.db.run("UPDATE article SET state = 'read' WHERE url = ?", hit.source_url);
         continue;
       }
       if (crunch && defers(target, crunch, linked)) {
@@ -102,6 +104,50 @@ const customCategory = (ctx: Ctx, t: DailyTarget): number | null => t.categoryId
 /** A daily target comes round again even if yesterday's was put back. */
 const toQueue = (ctx: Ctx, id: number) => ctx.db.run('UPDATE task SET shelved = 0, revision = revision + 1 WHERE id = ? AND shelved = 1', id);
 
+const readingTask = (a: Article, target: DailyTarget) => ({
+  title: `Read “${a.title}”`, sourceUrl: a.url,
+  description: `${a.publisher}. If it is longer than ${target.minutes} minutes, choose one section and write down its name.`,
+});
+
+const readingTarget = (ctx: Ctx) => ctx.settings.daily.find((t) => t.kind === 'reading')!;
+
+/** The category the blog posts live in, once there is one. Inbox stands in if it was archived. */
+export const blogsCategory = (ctx: Ctx): number | null => readingTarget(ctx).categoryId;
+const postCategory = (ctx: Ctx): number => categories(ctx).find((c) => c.id === blogsCategory(ctx) && !c.archived)?.id ?? ensureInbox(ctx);
+
+/** Posts are kept in a category of their own. It is made once, so renaming, moving or archiving it sticks. */
+export function ensureBlogs(ctx: Ctx): void {
+  const settings = ctx.settings;
+  if (!settings.setupDone || blogsCategory(ctx)) return;
+  const found = categories(ctx).find((c) => c.name.toLowerCase() === 'engineering blogs')?.id;
+  const blocked = categories(ctx).some((c) => c.area === 'Professional' && c.archived);
+  const id = found ?? createCategory(ctx, { area: blocked ? 'Reading' : 'Professional', name: 'Engineering blogs' });
+  settings.daily.find((t) => t.kind === 'reading')!.categoryId = id;
+  ctx.saveSettings({ daily: settings.daily });
+  ctx.db.run("UPDATE task SET category_id = ?, revision = revision + 1 WHERE category_id = ? AND status = 'open' AND source_url IN (SELECT url FROM article)", id, ensureInbox(ctx));
+}
+
+/** The post to go on with: the latest daily one, even if it was put back, or else one waiting in the queue. */
+const openReading = (ctx: Ctx) => ctx.db.get(`SELECT t.*, a.id article_id, EXISTS (SELECT 1 FROM session x WHERE x.task_id = t.id) started
+  FROM task t JOIN article a ON a.url = t.source_url
+  LEFT JOIN (SELECT task_id FROM daily_slot WHERE target = ? AND task_id IS NOT NULL ORDER BY local_date DESC LIMIT 1) last ON last.task_id = t.id
+  WHERE t.status = 'open' AND (t.shelved = 0 OR last.task_id IS NOT NULL) ORDER BY last.task_id IS NULL, t.id LIMIT 1`, readingTarget(ctx).id);
+
+/** The task of a post, in the queue. A post that was put back keeps the one it had. */
+function queuePost(ctx: Ctx, a: Article): number {
+  const old = ctx.db.get('SELECT * FROM task WHERE source_url = ? ORDER BY id DESC LIMIT 1', a.url);
+  if (old && old.status !== 'open') throw new AppError(409, 'article_taken', `You have already ${old.status === 'done' ? 'read' : 'canceled'} “${a.title}”`);
+  if (old) {
+    if (old.shelved) place(ctx, [old], 'queue');
+    return old.id;
+  }
+  const target = readingTarget(ctx);
+  return createTask(ctx, {
+    ...readingTask(a, target), estimate: target.minutes, categoryId: postCategory(ctx),
+    doneWhen: 'Record one takeaway and how it would change something you are building', follow: { mode: 'none' }, checklist: target.steps,
+  });
+}
+
 function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Ranked[]): void {
   if (target.kind === 'custom') {
     // A routine in the same category already covers this target today.
@@ -119,7 +165,7 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
   if (target.kind === 'reading') {
-    const carried = ctx.db.get("SELECT t.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' LIMIT 1");
+    const carried = openReading(ctx);
     if (carried) {
       toQueue(ctx, carried.id);
       addSteps(ctx, carried.id, target);
@@ -127,11 +173,7 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     }
     const a = pickArticle(ctx);
     if (!a) return setSlot(ctx, today, target.id, 'empty', null, 'No matching article');
-    const id = createTask(ctx, {
-      title: `Read “${a.title}”`, estimate: target.minutes, sourceUrl: a.url, categoryId: target.categoryId ?? ensureInbox(ctx), tags: [a.topic],
-      description: `${a.publisher}. If it is longer than ${target.minutes} minutes, choose one section and write down its name.`,
-      doneWhen: `Record one takeaway about ${a.topic} and how it would change something you are building`, relevance: `Matches your topic “${a.topic}”`, follow: { mode: 'none' }, checklist: target.steps,
-    });
+    const id = queuePost(ctx, a);
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
 
@@ -221,4 +263,55 @@ export function defineTarget(ctx: Ctx, id: string, patch: Partial<Pick<DailyTarg
     ctx.db.run("UPDATE task SET checklist = ?, revision = revision + 1 WHERE status = 'open' AND id = (SELECT task_id FROM daily_slot WHERE local_date = ? AND target = ?)", JSON.stringify(patch.steps), ctx.today(), id);
   }
   reconcileDaily(ctx);
+}
+
+/** Adds a post to the queue as well as the daily one. */
+export function queueArticle(ctx: Ctx, id: number, commandId?: string): { taskId: number; outsidePlan: boolean } {
+  const result = ctx.command(commandId, 'reading:queue', () => {
+    const taskId = queuePost(ctx, getArticle(ctx, id));
+    return { taskId, outsidePlan: joinDay(ctx, getTask(ctx, taskId)) };
+  });
+  reconcileDaily(ctx);
+  return result;
+}
+
+/** Makes this today's post. The one it replaces goes back to its category. */
+export function readToday(ctx: Ctx, id: number, commandId?: string): { today: boolean; replaced: number | null } {
+  const target = readingTarget(ctx);
+  const result = ctx.command(commandId, 'reading:today', () => {
+    const a = getArticle(ctx, id);
+    const s = slot(ctx, ctx.today(), target.id);
+    const old = s?.status === 'planned' && s.task_id ? openReading(ctx) : undefined;
+    if (!old) {
+      orderArticle(ctx, id, 'top');
+      return { replaced: null };
+    }
+    if (old.article_id === id) return { replaced: null };
+    if (old.started || old.notes) throw new AppError(409, 'reading_started', `You have already started “${getArticle(ctx, old.article_id).title}”. Finish or cancel it first, or choose Read next.`);
+    const planned = readFocus(ctx).day?.taskIds?.includes(old.id);
+    const taskId = queuePost(ctx, a);
+    if (!old.shelved) moveTasks(ctx, { taskIds: [old.id], to: 'category' });
+    if (planned) addToDay(ctx, [taskId]);
+    setSlot(ctx, ctx.today(), target.id, 'planned', taskId, null);
+    return { replaced: old.article_id as number };
+  });
+  reconcileDaily(ctx);
+  return { ...result, today: todayPost(ctx) === id };
+}
+
+const todayPost = (ctx: Ctx): number | null => ctx.db.get(`SELECT a.id FROM daily_slot s JOIN task t ON t.id = s.task_id JOIN article a ON a.url = t.source_url
+  WHERE s.local_date = ? AND s.target = ?`, ctx.today(), readingTarget(ctx).id)?.id ?? null;
+
+export function viewReading(ctx: Ctx) {
+  const { topics, sources } = ctx.settings.reading;
+  const target = viewDaily(ctx).slots.find((s) => s.kind === 'reading');
+  const post = todayPost(ctx);
+  const list = readingList(ctx);
+  const queued = ctx.db.all("SELECT t.id task_id, a.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' AND t.shelved = 0 ORDER BY t.id")
+    .filter((q) => !target || q.id !== post).map((q) => ({ ...getArticle(ctx, q.id), taskId: q.task_id as number }));
+  return {
+    categoryId: blogsCategory(ctx), topics, sources, queued, next: list.next, latest: list.latest.slice(0, 300), offTopic: list.offTopic.slice(0, 200), past: pastArticles(ctx),
+    /** Null when the daily reading target is off. */
+    today: target ? { status: target.status, reason: target.reason, taskId: target.taskId, article: post ? getArticle(ctx, post) : null } : null,
+  };
 }
