@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { defineTarget, reconcileDaily } from '../server/daily.ts';
-import { getTask, patchTask, viewTask } from '../server/tasks.ts';
+import { getTask, patchCategory, patchTask, viewTask } from '../server/tasks.ts';
 import { listRoutines, reconcileRoutines, saveRoutine } from '../server/routines.ts';
 import { byPhase, fillSteps, stepLines, suggestSteps, toList } from '../server/steps.ts';
 import { world, type World } from './helpers.ts';
@@ -97,4 +97,20 @@ test('a DSA routine fills the DSA target instead of adding a second task', () =>
   reconcileRoutines(w.ctx);
   const next = daily(w);
   assert.deepEqual([next.id === t.id, next.scheduledDate], [false, '2026-12-30']);
+});
+
+test('a category can give its new tasks their first steps', () => {
+  const w = world();
+  const id = w.cat('Yoga');
+  const old = w.add('Before', 'Yoga');
+  patchCategory(w.ctx, id, { starterSteps: ['Start: Roll out the mat', 'Do the main session'] });
+  const steps = (task: number) => viewTask(w.ctx, getTask(w.ctx, task)).checklist;
+  assert.deepEqual(steps(w.add('Stretch', 'Yoga')), ['Start: Roll out the mat', 'Do the main session']);
+  assert.deepEqual(steps(w.add('Own steps', 'Yoga', { checklist: ['Only this'] })), ['Only this']);
+  assert.deepEqual(steps(w.add('Recall', 'Yoga', { kind: 'review' })), []);
+  assert.deepEqual(steps(w.add('Elsewhere', 'Gym')), []);
+  assert.deepEqual(steps(old), [], 'tasks that already exist are left alone');
+
+  patchCategory(w.ctx, w.cat('DSA'), { starterSteps: ['Generic step'] });
+  assert.match(daily(w).checklist[0]!, /geeksforgeeks/, 'a daily target keeps its own steps');
 });

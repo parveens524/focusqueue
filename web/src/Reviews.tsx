@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, newId, type Review, type State } from './api.ts';
-import { CategorySelect, Dialog, Dot, Empty, Field, formatDate, FollowSelect, useApp } from './ui.tsx';
+import { CategorySelect, Dialog, Dot, Empty, Field, formatDate, FollowSelect, shortDate, useApp } from './ui.tsx';
 
 const FILTERS = { all: 'All', due: 'Due today', overdue: 'Overdue', practice: 'Needs practice', never: 'Never attempted', upcoming: 'Upcoming', completed: 'Completed series', stopped: 'Stopped' } as const;
 const OUTCOME = { recalled: 'recalled independently', helped: 'needed help', failed: 'could not recall' } as const;
@@ -17,11 +17,13 @@ export function Reviews() {
   if (!list) return <Empty>Loading…</Empty>;
   const match = (r: Review, f: keyof typeof FILTERS) => f === 'all' || r.states.includes(f as never);
   const shown = list.filter((r) => match(r, filter));
+  const usual = list.every((r) => r.mode !== 'series' || r.gaps.join() === '1,3,7,14');
   return (
     <>
-      <div className="head"><div><h1>Reviews</h1><p className="lead">Only recalling it alone moves a series forward.</p></div><CategorySelect value={categoryId} empty="Any category" onChange={setCategory} /></div>
-      <div className="tabs" role="group" aria-label="Filter reviews">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((f) => [f, list.filter((r) => match(r, f)).length] as const).filter(([f, n]) => n > 0 || f === 'all' || f === filter).map(([f, n]) => <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>{FILTERS[f]} {n}</button>)}</div>
-      <div className="sheet">{shown.length === 0 ? <Empty>{list.length ? 'No reviews match this filter.' : 'Finish a learning task and its first review appears here.'}</Empty>
+      <div className="head"><div><h1>Reviews</h1><p className="muted">{usual ? 'Each topic comes back after 1, 3, 7 and 14 days.' : 'Each topic comes back after longer and longer gaps.'} Recall it without help to move to the next round.</p></div>
+        {(list.length > 0 || categoryId) && <CategorySelect label="Category" value={categoryId} empty="Any category" onChange={setCategory} />}</div>
+      {list.length > 0 && <div className="tabs" role="group" aria-label="Filter reviews">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((f) => [f, list.filter((r) => match(r, f)).length] as const).filter(([f, n]) => n > 0 || f === 'all' || f === filter).map(([f, n]) => <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>{FILTERS[f]} {n}</button>)}</div>}
+      <div className="sheet rows">{shown.length === 0 ? <Empty>{list.length ? 'No reviews match this filter.' : 'Finish a learning task and its first review appears here.'}</Empty>
         : <ul className="list">{shown.map((r) => <Entry key={r.id} r={r} reload={load} />)}</ul>}</div>
     </>
   );
@@ -38,15 +40,15 @@ function Entry({ r, reload }: { r: Review; reload: () => Promise<void> }) {
   const live = r.status === 'active';
   const ready = r.nextTask && (r.states.includes('due') || r.states.includes('overdue'));
   return (
-    <li className="item block">
-      <div className="row between">
-        <div className="grow"><strong>{r.title}</strong>
-          <p className="meta"><Dot area={r.category.split('/')[0]!} />{r.category.split('/').at(-1)}{r.originalDone && `, done ${formatDate(r.originalDone)}`}. {r.lastAttempt ? `Last tried ${formatDate(r.lastAttempt.date)}, ${OUTCOME[r.lastAttempt.outcome]}` : r.mode === 'series' ? 'Not attempted yet' : 'One follow-up'}</p></div>
-        {r.mode === 'series' && <div className="pips" role="img" aria-label={`${r.passed} of ${r.rounds} rounds passed`}>{r.gaps.map((_, n) => <span key={n} className={n < r.passed ? 'passed' : n === r.passed && live ? 'up' : ''}>{n + 1}</span>)}</div>}
-        <span className="inline"><strong>{r.status === 'completed' ? 'Series complete' : r.status === 'stopped' ? 'Stopped' : r.states.includes('overdue') ? 'Overdue' : r.states.includes('due') ? 'Due today' : r.nextDue ? `Next ${formatDate(r.nextDue)}` : ''}</strong>{r.states.includes('practice') && <span className="badge s-practice">Needs practice</span>}</span>
-        {ready && <button className="primary" onClick={() => setRecording(true)}>Review now</button>}
+    <li>
+      <div className="review">
+        <div className="review-text"><span className="review-title">{r.title}</span>
+          <p className="meta small"><Dot area={r.category.split('/')[0]!} />{r.category.split('/').at(-1)}{r.originalDone && `, done ${formatDate(r.originalDone)}`}. {r.states.includes('overdue') && <span className="over">Overdue. </span>}{r.states.includes('practice') && <span className="over">Needs practice. </span>}{r.lastAttempt ? `Last tried ${formatDate(r.lastAttempt.date)}, ${OUTCOME[r.lastAttempt.outcome]}` : r.mode === 'series' ? 'Not attempted yet' : 'One follow-up'}</p></div>
+        {r.mode === 'series' && <div className="rounds small muted">{r.passed} of {r.rounds} rounds passed<div className="pips" aria-hidden="true">{r.gaps.map((_, n) => <span key={n} className={n < r.passed ? 'passed' : n === r.passed && live ? 'up' : ''} />)}</div></div>}
+        {ready ? <button className="go" aria-label={`Review ${r.title}`} onClick={() => setRecording(true)}>Review</button>
+          : <span className="when muted">{r.status === 'completed' ? 'Complete' : r.status === 'stopped' ? 'Stopped' : r.states.includes('due') ? 'Due today' : r.nextDue ? shortDate(r.nextDue) : ''}</span>}
       </div>
-      <details><summary>Schedule and history</summary>
+      <details className="small"><summary>Schedule and history</summary>
         {r.prompt && <p>{r.prompt}</p>}
         <div className="row">
           {live && r.nextTask && <label className="inline">Move to <input type="date" value={r.nextDue ?? ''} onChange={(e) => e.target.value && void patch({ date: e.target.value })} /></label>}

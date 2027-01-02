@@ -29,7 +29,7 @@ export type Routine = ReturnType<typeof listRoutines>[number];
 export type Article = ReturnType<typeof listArticles>[number];
 export interface State { focus: FocusView; today: DayView['totals'] }
 export interface AreaRow { id: number; name: string; priority: import('../../server/context.ts').Priority | null; paused: boolean; archived: boolean; follow: import('../../server/context.ts').Follow | null }
-export interface Catalog { areas: AreaRow[]; categories: Category[]; suggested: { name: string; categories: string[] }[]; goals: { id: number; title: string }[] }
+export interface Catalog { areas: AreaRow[]; categories: (Category & { starterSteps: string[] })[]; suggested: { name: string; categories: string[] }[]; goals: { id: number; title: string }[] }
 
 export class ApiError extends Error {
   code: string;

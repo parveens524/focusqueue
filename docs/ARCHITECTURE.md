@@ -29,6 +29,7 @@ scheduler, every minute ── startScheduler ───────────�
 - **One current card.** The `focus` table has one row. Each change raises its `revision`. A client holding an old revision gets `409 stale_focus` and reloads.
 - **Today's plan is a scope.** The picked task IDs are stored with their date in the `dayPlan` setting. On any other date the scope counts as empty, so an old plan cannot filter a new day.
 - **In the queue or in a category.** `task.shelved` is separate from status. A shelved task is open and keeps its deadline, notes and progress, but is never offered. The cards of one exercise move together, and pulling a topic also pulls whatever it still needs.
+- **Subcategories are labels.** They and a category's starter steps live in the `setting` table, as `subcategories:<id>` and `starterSteps:<id>`. They only arrange the Categories screen and fill in new tasks, so ranking never reads them and older versions can still open the database.
 - **Retries are safe.** Every write carries a command ID. Its result is stored in the same transaction, so a repeat returns the stored result.
 - **History is events.** Undo marks events as reversed rather than deleting them, so past days stay explainable.
 - **Time.** Instants are UTC milliseconds. Dates are local to the configured zone. Each event keeps the local date it happened on.

@@ -1,6 +1,10 @@
 import { api, newId, type State } from './api.ts';
 import type { AppContext } from './ui.tsx';
 
+/** The last screen outside the editor, which is where Save and Cancel return to. */
+export const places = { last: '' };
+export const goBack = () => { location.hash = `#/${places.last}`; };
+
 type Place = 'queue' | 'category';
 interface Moved { taskIds: number[]; topics: number; needed: string[] }
 

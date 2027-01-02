@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AreaRow, type Article, type Category, type DailyView, type Interview, type Routine, type Settings as S, type State } from './api.ts';
+import { daysText } from './Editor.tsx';
 import { ZoneInput } from './Setup.tsx';
-import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, StepFields, useApp } from './ui.tsx';
+import { StepEditor } from './Steps.tsx';
+import { CategorySelect, DateTime, Dialog, Dot, Empty, Field, FollowSelect, formatDate, formatWhen, PRIORITY_LABEL, PrioritySelect, safeLink, TagInput, useApp } from './ui.tsx';
 
-const TABS = { areas: 'Areas', routines: 'Routines', interviews: 'Interviews', daily: 'Daily targets', reading: 'Reading', claude: 'Claude', general: 'General', backups: 'Backups' } as const;
+const TABS = { day: 'Your day', areas: 'Areas', interviews: 'Interviews', daily: 'Daily targets', reading: 'Reading', claude: 'Claude', general: 'General', backups: 'Backups' } as const;
 type Tab = keyof typeof TABS;
 
 export function Settings({ tab }: { tab: string }) {
-  const active: Tab = tab in TABS ? (tab as Tab) : 'areas';
-  const View = { areas: Areas, routines: Routines, interviews: Interviews, daily: Daily, reading: Reading, claude: Claude, general: General, backups: Backups }[active];
+  const active: Tab = tab in TABS ? (tab as Tab) : 'day';
+  const View = { day: YourDay, areas: Areas, interviews: Interviews, daily: Daily, reading: Reading, claude: Claude, general: General, backups: Backups }[active];
   return (
     <>
       <div className="head"><h1>Settings</h1></div>
@@ -121,69 +123,68 @@ function CategoryDialog({ c, onClose, patch }: { c: Category; onClose: () => voi
   );
 }
 
-// Routines --------------------------------------------------------------------------------------
+// Your day --------------------------------------------------------------------------------------
 
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-interface RoutineDraft { title: string; categoryId: number | null; days: number[]; startTime: string; duration?: number | null; deadlineTime?: string | null; startDate?: string; endDate?: string | null; missedPolicy?: 'expire' | 'carry'; active?: boolean; steps?: string[] }
-
-export function RoutineForm({ id, initial, onDone }: { id?: number; initial: RoutineDraft; onDone: () => void }) {
+function YourDay() {
   const app = useApp();
-  const [f, setF] = useState<RoutineDraft>(initial);
-  const [dates, setDates] = useState<string[]>([]);
-  const set = (p: Partial<RoutineDraft>) => setF((x) => ({ ...x, ...p }));
-  const body = JSON.stringify({ title: f.title, categoryId: f.categoryId, days: f.days, startTime: f.startTime, duration: f.duration ?? null, deadlineTime: f.deadlineTime || null, startDate: f.startDate || undefined, endDate: f.endDate || null, missedPolicy: f.missedPolicy, active: f.active, steps: f.steps });
-  const category = app.catalog.categories.find((c) => c.id === f.categoryId)?.name ?? '';
-  const ready = !!(f.title.trim() && f.categoryId && f.days.length && f.startTime);
+  const [s, save] = useSettings();
+  const [routines, setRoutines] = useState<Routine[] | null>(null);
+  const [interviews, setInterviews] = useState<Interview[]>([]);
   useEffect(() => {
-    if (!ready) return setDates([]);
-    const t = setTimeout(() => { api('POST', '/routines/preview', JSON.parse(body)).then((r) => setDates(r.dates)).catch(() => setDates([])); }, 250);
-    return () => clearTimeout(t);
-  }, [body, ready]);
-  const save = () => app.attempt(async () => {
-    await api(id ? 'PUT' : 'POST', id ? `/routines/${id}` : '/routines', JSON.parse(body));
+    void app.attempt(() => api('GET', '/routines')).then((r) => r && setRoutines(r.routines));
+    void app.attempt(() => api('GET', '/interviews')).then((r) => r && setInterviews(r.interviews));
+    // eslint-disable-next-line
+  }, []);
+  if (!s || !routines) return <Empty>Loading…</Empty>;
+  const { now, zone } = app.state.focus;
+  const toggle = (r: Routine) => app.attempt(async () => { const { id, ...body } = r; setRoutines((await api('PUT', `/routines/${id}`, { ...body, active: !r.active })).routines); await app.refresh(); });
+  const rounds = interviews.filter((i) => i.startAt && i.startAt > now && (i.status === 'confirmed' || i.status === 'canceled'));
+  const define = (id: string, definition: string | null) => app.attempt(async () => {
+    await api<DailyView>('PATCH', `/daily-plan/${id}`, { definition });
     await app.refresh();
-    app.toast({ text: 'Routine saved' });
-    onDone();
+    app.toast({ text: definition ? 'Saved. It appears in your queue each day.' : 'Cleared.' });
   });
   return (
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Field label="Routine"><input required value={f.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-      <fieldset className="days"><legend>Days</legend>{[1, 2, 3, 4, 5, 6, 0].map((d) => <label key={d} className="check"><input type="checkbox" checked={f.days.includes(d)} onChange={() => set({ days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d] })} />{DAYS[d]}</label>)}</fieldset>
-      <div className="grid">
-        <Field label="Category"><CategorySelect value={f.categoryId} empty="Choose…" onChange={(categoryId) => set({ categoryId })} /></Field>
-        <Field label="Start time"><input type="time" required value={f.startTime} onChange={(e) => set({ startTime: e.target.value })} /></Field>
-        <Field label="Minutes"><input type="number" min={1} max={1440} value={f.duration ?? ''} onChange={(e) => set({ duration: Number(e.target.value) || null })} /></Field>
-        <Field label="Deadline (optional)"><input type="time" value={f.deadlineTime ?? ''} onChange={(e) => set({ deadlineTime: e.target.value || null })} /></Field>
-        <Field label="From"><input type="date" value={f.startDate ?? ''} onChange={(e) => set({ startDate: e.target.value || undefined })} /></Field>
-        <Field label="Until (optional)"><input type="date" value={f.endDate ?? ''} onChange={(e) => set({ endDate: e.target.value || null })} /></Field>
-        <Field label="If a day is missed"><select value={f.missedPolicy ?? 'expire'} onChange={(e) => set({ missedPolicy: e.target.value as 'expire' | 'carry' })}><option value="expire">Record it as missed</option><option value="carry">Keep it in the queue</option></select></Field>
-      </div>
-      <StepFields about={{ category, title: f.title }} value={initial.steps ?? []} onChange={(steps) => set({ steps })} />
-      {dates.length > 0 && <p className="note">Next: {dates.map(formatDate).join(', ')}</p>}
-      <div className="row end"><button type="button" onClick={onDone}>Cancel</button><button className="primary" disabled={!ready}>Save routine</button></div>
-    </form>
+    <>
+      <section className="sheet rows" aria-labelledby="set-routines">
+        <div className="row between"><h2 id="set-routines">Routines</h2><a className="text-link" href="#/edit/routine/new">New routine</a></div>
+        {routines.length === 0 ? <p className="muted none">A routine adds one task on each day you choose.</p> : <ul className="list">{routines.map((r) => (
+          <li key={r.id} className="set-row"><div className="grow">{r.title}<p className="small muted">{[`${daysText(r.days)} at ${r.startTime}`, r.duration && `${r.duration} min`, r.steps.length > 0 && `${r.steps.length} step${r.steps.length === 1 ? '' : 's'}`, !r.active && 'paused'].filter(Boolean).join(', ')}</p></div>
+            <button className="text-link muted" aria-label={`${r.active ? 'Pause' : 'Resume'} ${r.title}`} onClick={() => void toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button><a className="text-link" aria-label={`Edit ${r.title}`} href={`#/edit/routine/${r.id}`}>Edit</a></li>
+        ))}</ul>}
+      </section>
+      <section className="sheet rows" aria-labelledby="set-runs">
+        <h2 id="set-runs">How your day runs</h2>
+        <ul className="list">
+          <li><Switch label="Show the next task when I finish one" hint="Its timer never starts by itself." on={s.autoSelect} set={(autoSelect) => void save({ autoSelect })} /></li>
+          {rounds.map((i) => <li key={i.id}><Switch label={`${[i.round || 'Interview', i.company].filter(Boolean).join(' at ')}, ${formatWhen(i.startAt!, i.zone)}`} hint={`Matching tasks move up until it starts.${i.zone === zone ? '' : ` Times are in ${i.zone}.`} Turn it off if it is canceled.`} on={i.status === 'confirmed'}
+            set={(on) => void app.attempt(async () => { await api('PATCH', `/interviews/${i.id}`, { status: on ? 'confirmed' : 'canceled' }); setInterviews((await api('GET', '/interviews')).interviews); await app.refresh(); })} /></li>)}
+          {s.daily.filter((t) => t.enabled && t.kind === 'custom').map((t) => <li key={t.id}><Define t={t} save={(d) => void define(t.id, d)} /></li>)}
+        </ul>
+      </section>
+      <section className="sheet rows" aria-labelledby="set-priority">
+        <h2 id="set-priority">Category priority</h2>
+        <p className="small muted">A task follows its category unless you set its own priority.</p>
+        <div className="priorities">{app.catalog.categories.filter((c) => !c.archived && c.name !== 'Inbox').map((c) => {
+          const area = app.catalog.areas.find((a) => a.id === c.areaId)!;
+          return <label key={c.id} className="set-row"><span className="inline"><Dot area={area.name} />{c.name}</span>
+            <PrioritySelect label={`Priority of ${c.name}`} value={c.priority} inherit={`Same as ${area.name}`} onChange={(priority) => void app.attempt(async () => { await api('PATCH', `/categories/${c.id}`, { priority }); await Promise.all([app.reloadCatalog(), app.refresh()]); })} /></label>;
+        })}</div>
+      </section>
+    </>
   );
 }
 
-function Routines() {
-  const app = useApp();
-  const [list, setList] = useState<Routine[] | null>(null);
-  const [editing, setEditing] = useState<Routine | 'new' | null>(null);
-  const load = useCallback(async () => { const r = await app.attempt(() => api('GET', '/routines')); if (r) setList(r.routines); /* eslint-disable-next-line */ }, []);
-  useEffect(() => { void load(); }, [load]);
-  if (!list) return <Empty>Loading…</Empty>;
-  const toggle = (r: Routine) => app.attempt(async () => { const { id, ...body } = r; setList((await api('PUT', `/routines/${id}`, { ...body, active: !r.active })).routines); await app.refresh(); });
+function Switch({ label, hint, on, set }: { label: string; hint: string; on: boolean; set: (on: boolean) => void }) {
+  return <label className="set-row"><span className="grow">{label}<span className="small muted">{hint}</span></span><input type="checkbox" role="switch" className="switch" checked={on} onChange={(e) => set(e.target.checked)} /></label>;
+}
+
+function Define({ t, save }: { t: S['daily'][number]; save: (definition: string | null) => void }) {
+  const [text, setText] = useState(t.definition ?? '');
   return (
-    <>
-      <p className="muted">A routine creates one task on each chosen day. Changes to its steps and minutes also reach today’s open task. Everything else starts with the next one.</p>
-      {list.length === 0 ? <Empty>No routines yet.</Empty> : <ul className="list">{list.map((r) => (
-        <li key={r.id} className="item"><div className="grow"><button className="title" onClick={() => setEditing(r)}>{r.title}</button><p className="small muted">{r.days.length === 7 ? 'Every day' : r.days.map((d) => DAYS[d]).join(', ')} at {r.startTime}{r.duration && ` · ${r.duration} min`}{r.steps.length > 0 && ` · ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}`}{!r.active && ' · Paused'}</p></div><button className="quiet" onClick={() => void toggle(r)}>{r.active ? 'Pause' : 'Resume'}</button></li>
-      ))}</ul>}
-      <button className="primary" onClick={() => setEditing('new')}>Add routine</button>
-      {editing && <Dialog title={editing === 'new' ? 'New routine' : 'Edit routine'} onClose={() => setEditing(null)}>
-        <RoutineForm {...(editing === 'new' ? {} : { id: editing.id })} initial={editing === 'new' ? { title: '', categoryId: null, days: [1, 2, 3, 4, 5], startTime: '07:00' } : editing} onDone={() => { setEditing(null); void load(); }} />
-      </Dialog>}
-    </>
+    <form className="define" onSubmit={(e) => { e.preventDefault(); save(text.trim() || null); }}>
+      <label className="field"><span>What do you do in your daily {t.label} slot?</span><input maxLength={200} value={text} placeholder={`Describe the ${t.minutes}-minute activity`} onChange={(e) => setText(e.target.value)} /></label><button className="soft">Save</button>
+    </form>
   );
 }
 
@@ -259,7 +260,7 @@ function Daily() {
             <Field label={`What does ${t.label} mean?`} hint="No task is created until you say."><input defaultValue={t.definition ?? ''} placeholder="For example: review one database topic" onBlur={(e) => { if (e.target.value !== (t.definition ?? '')) void save(t.id, { definition: e.target.value.trim() || null }); }} /></Field>
             <Field label="Category"><CategorySelect value={t.categoryId} empty={t.id === 'dsa' ? 'DSA' : 'Inbox'} onChange={(categoryId) => void save(t.id, { categoryId })} /></Field>
           </>}
-          {(t.kind === 'custom' || t.kind === 'reading') && <StepFields about={{ category: t.label, title: t.definition ?? '' }} value={t.steps ?? []} onLeave={(steps) => { if (JSON.stringify(steps) !== JSON.stringify(t.steps ?? [])) void save(t.id, { steps }); }} />}
+          {(t.kind === 'custom' || t.kind === 'reading') && <TargetSteps t={t} save={(steps) => save(t.id, { steps })} />}
           {t.kind === 'design' && <label className="check"><input type="checkbox" checked={!!t.catalogApproved} onChange={(e) => void save(t.id, { catalogApproved: e.target.checked })} /> When nothing is queued, add an exercise from the local catalog</label>}
           {t.kind === 'topic' && <p className="small muted">Takes the next ready card from the topics you added.</p>}
           {t.kind === 'reading' && <p className="small"><a href="#/settings/reading">Choose sources and topics</a></p>}
@@ -267,6 +268,12 @@ function Daily() {
       ))}
     </>
   );
+}
+
+function TargetSteps({ t, save }: { t: S['daily'][number]; save: (steps: string[]) => Promise<unknown> }) {
+  const [steps, setSteps] = useState(t.steps ?? []);
+  return <><StepEditor initial={t.steps ?? []} about={{ category: t.label, title: t.definition ?? '' }} onChange={setSteps} />
+    {JSON.stringify(steps) !== JSON.stringify(t.steps ?? []) && <button className="primary" onClick={() => void save(steps)}>Save steps</button>}</>;
 }
 
 // Reading -----------------------------------------------------------------------------------------------

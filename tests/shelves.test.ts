@@ -8,11 +8,11 @@ import { capture } from '../server/capture.ts';
 import { defineTarget, reconcileDaily, viewDaily } from '../server/daily.ts';
 import { restore } from '../server/backup.ts';
 import { Store } from '../server/db.ts';
-import { focusSelection, moveTasks, viewFocus, viewQueue } from '../server/focus.ts';
+import { focusSelection, moveTasks, undoAdd, viewFocus, viewQueue } from '../server/focus.ts';
 import { acceptPlan, catalogPlan, getCapture, saveDraft } from '../server/plans.ts';
 import { readFocus } from '../server/selection.ts';
-import { addTopics, viewShelves } from '../server/shelves.ts';
-import { addDependency } from '../server/tasks.ts';
+import { addTopics, fileTopics, viewShelves } from '../server/shelves.ts';
+import { addDependency, patchCategory } from '../server/tasks.ts';
 import { ist, world, type World } from './helpers.ts';
 
 const move = (w: World, to: 'queue' | 'category', ...taskIds: number[]) => moveTasks(w.ctx, { taskIds, to, commandId: randomUUID() });
@@ -137,4 +137,38 @@ test('a version 1 database is backed up, upgraded and keeps its tasks in the que
   restore(live.ctx, file.replace('old.db', 'upgrade-backups/') + copies[0]);
   assert.equal(live.ctx.db.version(), 2, 'an old backup is upgraded when it is restored');
   assert.equal(live.current(), 'Old task');
+});
+
+test('topics can be filed under subcategories, and removing one keeps its topics', () => {
+  const w = world();
+  const id = w.cat('System design');
+  patchCategory(w.ctx, id, { subcategories: ['Building blocks', 'Product designs'] });
+  const { taskIds } = addTopics(w.ctx, id, 'Kafka\nRedis', undefined, 'Building blocks');
+  addTopics(w.ctx, id, 'Design Uber');
+  const subs = () => Object.fromEntries(shelf(w).topics.map((t) => [t.title, t.sub]));
+  assert.deepEqual(subs(), { Kafka: 'Building blocks', Redis: 'Building blocks', 'Design Uber': null });
+
+  const order = () => shelf(w).topics.map((t) => t.title);
+  const before = order();
+  move(w, 'queue', taskIds[0]!);
+  assert.deepEqual(order(), before, 'queueing does not reorder the shelf');
+  assert.equal(subs().Kafka, 'Building blocks');
+  fileTopics(w.ctx, id, [`t${taskIds[1]}`], 'Product designs');
+  assert.equal(subs().Redis, 'Product designs');
+  assert.throws(() => fileTopics(w.ctx, id, [`t${taskIds[1]}`], 'Nope'), /not found/);
+  assert.throws(() => patchCategory(w.ctx, id, { subcategories: ['A', 'a'] }), /already exists/);
+
+  patchCategory(w.ctx, id, { subcategories: ['Product designs'] });
+  assert.deepEqual(subs(), { Kafka: null, Redis: 'Product designs', 'Design Uber': null });
+});
+
+test('undoing an added topic does not file the next task under its subcategory', () => {
+  const w = world();
+  const id = w.cat('DSA');
+  patchCategory(w.ctx, id, { subcategories: ['Heaps'] });
+  const { taskIds } = addTopics(w.ctx, id, 'Heap sort', undefined, 'Heaps');
+  undoAdd(w.ctx, taskIds);
+  const next = w.add('Binary search', 'DSA');
+  assert.equal(next, taskIds[0], 'the ID is used again');
+  assert.equal(shelf(w, 'DSA').topics[0]!.sub, null);
 });

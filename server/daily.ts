@@ -113,7 +113,7 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     if (open) toQueue(ctx, open.id);
     const id = open?.id ?? createTask(ctx, {
       title: `${target.label}: ${target.definition}`, estimate: target.minutes, doneWhen: target.id === 'dsa' ? 'The solution passes, and its time and space complexity are written down' : `Spend ${target.minutes} minutes and note one result`,
-      categoryId: category ?? ensureInbox(ctx), follow: { mode: 'none' },
+      categoryId: category ?? ensureInbox(ctx), follow: { mode: 'none' }, checklist: target.steps?.length ? target.steps : undefined,
     });
     addSteps(ctx, id, target);
     return setSlot(ctx, today, target.id, 'planned', id, null);
@@ -206,7 +206,7 @@ export function viewDaily(ctx: Ctx) {
     slots: ctx.settings.daily.filter((t) => t.enabled).map((t) => {
       const s = slot(ctx, today, t.id);
       const task = s?.task_id ? getTask(ctx, s.task_id) : null;
-      return { id: t.id, label: t.label, minutes: t.minutes, kind: t.kind, status: (s?.status ?? 'planned') as SlotStatus, reason: (s?.reason ?? null) as string | null, taskId: task?.id ?? null, title: task?.title ?? null };
+      return { id: t.id, label: t.label, minutes: t.minutes, kind: t.kind, status: (s?.status ?? 'planned') as SlotStatus, reason: (s?.reason ?? null) as string | null, categoryId: t.kind === 'design' ? designCategory(ctx, t) : null, taskId: task?.id ?? null, title: task?.title ?? null };
     }),
   };
 }
