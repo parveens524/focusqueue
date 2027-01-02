@@ -32,6 +32,8 @@ export interface ReadingSource {
   enabled: boolean;
   verifiedAt: number | null;
   note: string;
+  /** For blogs that mix engineering with product news: suggest only posts that match a topic. */
+  topicsOnly?: boolean;
 }
 
 export interface Settings {
@@ -49,6 +51,9 @@ export interface Settings {
   daily: DailyTarget[];
   reading: { topics: string[]; sources: ReadingSource[] };
 }
+
+const feed = (name: string, url: string, feedUrl: string, topicsOnly = false): ReadingSource => ({ name, url, feedUrl, enabled: false, verifiedAt: null, note: '', topicsOnly });
+const byHand = (name: string, url: string, note: string): ReadingSource => ({ name, url, feedUrl: null, enabled: false, verifiedAt: null, note });
 
 export const DEFAULT_SETTINGS: Settings = {
   zone: 'Asia/Kolkata',
@@ -73,13 +78,29 @@ export const DEFAULT_SETTINGS: Settings = {
       steps: ['Start: Open the article and choose what to read', 'Read it', 'Finish: Write one takeaway in Notes'] },
   ],
   reading: {
-    topics: ['reliability', 'distributed systems', 'databases', 'scaling'],
+    topics: ['reliability', 'distributed systems', 'databases', 'scaling', 'architecture', 'infrastructure', 'performance', 'latency', 'migration', 'traffic'],
     sources: [
+      feed('AWS Architecture Blog', 'https://aws.amazon.com/blogs/architecture/', 'https://aws.amazon.com/blogs/architecture/feed/'),
       { name: 'Netflix TechBlog', url: 'https://netflixtechblog.com/', feedUrl: 'https://netflixtechblog.com/feed', enabled: false, verifiedAt: null, note: '' },
       { name: 'Cloudflare Blog', url: 'https://blog.cloudflare.com/', feedUrl: 'https://blog.cloudflare.com/rss/', enabled: false, verifiedAt: null, note: '' },
-      { name: 'Stripe Engineering', url: 'https://stripe.com/blog/engineering', feedUrl: 'https://stripe.com/blog/feed.rss', enabled: false, verifiedAt: null, note: '' },
+      { name: 'Stripe Engineering', url: 'https://stripe.com/blog/engineering', feedUrl: 'https://stripe.com/blog/feed.rss', enabled: false, verifiedAt: null, note: '', topicsOnly: true },
+      feed('Discord Engineering', 'https://discord.com/category/engineering', 'https://discord.com/blog/rss.xml', true),
+      feed('Marc Brooker', 'https://brooker.co.za/blog/', 'https://brooker.co.za/blog/rss.xml'),
+      feed('Martin Fowler', 'https://martinfowler.com/', 'https://martinfowler.com/feed.atom'),
+      feed('The Burning Monk', 'https://theburningmonk.com/', 'https://theburningmonk.com/feed/'),
+      feed('Martin Kleppmann', 'https://martin.kleppmann.com/', 'https://martin.kleppmann.com/feed.rss'),
+      feed('Simon Willison', 'https://simonwillison.net/', 'https://simonwillison.net/atom/entries/'),
+      feed('Charity Majors', 'https://charity.wtf/', 'https://charity.wtf/feed'),
+      feed('Irrational Exuberance', 'https://lethain.com/', 'https://lethain.com/feeds.xml'),
+      feed('The Pragmatic Engineer', 'https://www.pragmaticengineer.com/', 'https://blog.pragmaticengineer.com/rss/'),
+      feed('ByteByteGo', 'https://blog.bytebytego.com/', 'https://blog.bytebytego.com/feed'),
       { name: 'Uber Engineering', url: 'https://www.uber.com/blog/engineering/', feedUrl: null, enabled: false, verifiedAt: null, note: 'Refuses automated requests (HTTP 406 when checked). Open it by hand.' },
       { name: 'AWS Builders’ Library', url: 'https://aws.amazon.com/builders-library/', feedUrl: null, enabled: false, verifiedAt: null, note: 'No public feed found when checked. Open it by hand, or add a feed URL.' },
+      byHand('Anthropic Engineering', 'https://www.anthropic.com/engineering', 'No public feed found when checked. Add a post by its link.'),
+      byHand('LinkedIn Engineering', 'https://www.linkedin.com/blog/engineering', 'No public feed found when checked. Add a post by its link.'),
+      byHand('Hacker News', 'https://news.ycombinator.com/', 'Links to other sites, so its feed is not used. Add a post by its link.'),
+      byHand('Quastor', 'https://quastor.beehiiv.com/', 'No new posts since February 2025 when checked.'),
+      byHand('Engineering blogs directory', 'https://github.com/kilimchoi/engineering-blogs', 'A list of blogs, for finding more sources.'),
     ],
   },
 };
@@ -120,9 +141,12 @@ export class Ctx {
       if (r.key in s) s[r.key] = JSON.parse(r.value);
     }
     const out = s as unknown as Settings;
-    // Targets and steps added by a newer version join the saved list.
+    // Targets, steps and blogs added by a newer version join the saved list.
     for (const t of out.daily) t.steps ??= structuredClone(DEFAULT_SETTINGS.daily.find((d) => d.id === t.id)?.steps ?? []);
     out.daily.push(...structuredClone(DEFAULT_SETTINGS.daily.filter((d) => !out.daily.some((t) => t.id === d.id))));
+    const known = structuredClone(DEFAULT_SETTINGS.reading.sources);
+    for (const x of out.reading.sources) x.topicsOnly ??= known.find((k) => k.name === x.name)?.topicsOnly ?? false;
+    out.reading.sources.push(...known.filter((k) => !out.reading.sources.some((x) => x.name === k.name)));
     return out;
   }
 

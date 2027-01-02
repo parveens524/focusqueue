@@ -4,7 +4,7 @@ import type { Row } from './db.ts';
 import { reconcile } from './focus.ts';
 import { boosting, label, matchInterview, minutesLeft, windowOf } from './interviews.ts';
 import { catalog, catalogItem } from './plans.ts';
-import { pickArticle } from './reading.ts';
+import { getArticle, orderArticle, pastArticles, pickArticle, readingList, type Article } from './reading.ts';
 import { rank, readFocus, type Ranked } from './selection.ts';
 import { addDependency, categories, createTask, ensureInbox, findCategory, getTask } from './tasks.ts';
 import { HOUR } from './time.ts';
@@ -102,6 +102,13 @@ const customCategory = (ctx: Ctx, t: DailyTarget): number | null => t.categoryId
 /** A daily target comes round again even if yesterday's was put back. */
 const toQueue = (ctx: Ctx, id: number) => ctx.db.run('UPDATE task SET shelved = 0, revision = revision + 1 WHERE id = ? AND shelved = 1', id);
 
+const readingTask = (a: Article, target: DailyTarget) => ({
+  title: `Read “${a.title}”`, sourceUrl: a.url,
+  description: `${a.publisher}. If it is longer than ${target.minutes} minutes, choose one section and write down its name.`,
+});
+
+const openReading = (ctx: Ctx) => ctx.db.get("SELECT t.*, a.id article_id, EXISTS (SELECT 1 FROM session x WHERE x.task_id = t.id) started FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' LIMIT 1");
+
 function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Ranked[]): void {
   if (target.kind === 'custom') {
     // A routine in the same category already covers this target today.
@@ -119,7 +126,7 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
   if (target.kind === 'reading') {
-    const carried = ctx.db.get("SELECT t.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.status = 'open' LIMIT 1");
+    const carried = openReading(ctx);
     if (carried) {
       toQueue(ctx, carried.id);
       addSteps(ctx, carried.id, target);
@@ -128,9 +135,8 @@ function fill(ctx: Ctx, today: string, target: DailyTarget, eligible: () => Rank
     const a = pickArticle(ctx);
     if (!a) return setSlot(ctx, today, target.id, 'empty', null, 'No matching article');
     const id = createTask(ctx, {
-      title: `Read “${a.title}”`, estimate: target.minutes, sourceUrl: a.url, categoryId: target.categoryId ?? ensureInbox(ctx), tags: [a.topic],
-      description: `${a.publisher}. If it is longer than ${target.minutes} minutes, choose one section and write down its name.`,
-      doneWhen: `Record one takeaway about ${a.topic} and how it would change something you are building`, relevance: `Matches your topic “${a.topic}”`, follow: { mode: 'none' }, checklist: target.steps,
+      ...readingTask(a, target), estimate: target.minutes, categoryId: target.categoryId ?? ensureInbox(ctx),
+      doneWhen: 'Record one takeaway and how it would change something you are building', follow: { mode: 'none' }, checklist: target.steps,
     });
     return setSlot(ctx, today, target.id, 'planned', id, null);
   }
@@ -221,4 +227,38 @@ export function defineTarget(ctx: Ctx, id: string, patch: Partial<Pick<DailyTarg
     ctx.db.run("UPDATE task SET checklist = ?, revision = revision + 1 WHERE status = 'open' AND id = (SELECT task_id FROM daily_slot WHERE local_date = ? AND target = ?)", JSON.stringify(patch.steps), ctx.today(), id);
   }
   reconcileDaily(ctx);
+}
+
+/** Makes this today's post. The one it replaces goes back to its old place in the list. */
+export function readToday(ctx: Ctx, id: number, commandId?: string): { today: boolean; replaced: number | null } {
+  const result = ctx.command(commandId, 'reading:today', () => {
+    const a = getArticle(ctx, id);
+    const target = ctx.settings.daily.find((t) => t.kind === 'reading');
+    const open = openReading(ctx);
+    const finished = target && slot(ctx, ctx.today(), target.id)?.status === 'done';
+    if (open && target && !finished) {
+      if (open.article_id === id) return { replaced: null };
+      if (open.started || open.notes) throw new AppError(409, 'reading_started', `You have already started “${getArticle(ctx, open.article_id).title}”. Finish or cancel it first, or choose Read next.`);
+      orderArticle(ctx, id, 'top');
+      const t = readingTask(a, target);
+      ctx.db.update('task', open.id, { title: t.title, source_url: t.sourceUrl, description: t.description, tags: '[]', relevance: null, shelved: 0, revision: open.revision + 1 });
+      return { replaced: open.article_id as number };
+    }
+    orderArticle(ctx, id, 'top');
+    return { replaced: null };
+  });
+  reconcileDaily(ctx);
+  return { ...result, today: openReading(ctx)?.article_id === id };
+}
+
+export function viewReading(ctx: Ctx) {
+  const { topics, sources } = ctx.settings.reading;
+  const target = viewDaily(ctx).slots.find((s) => s.kind === 'reading');
+  const row = target?.taskId ? ctx.db.get('SELECT a.id FROM task t JOIN article a ON a.url = t.source_url WHERE t.id = ?', target.taskId) : undefined;
+  const list = readingList(ctx);
+  return {
+    topics, sources, next: list.next, latest: list.latest.slice(0, 200), offTopic: list.offTopic.slice(0, 200), past: pastArticles(ctx),
+    /** Null when the daily reading target is off. */
+    today: target ? { status: target.status, reason: target.reason, taskId: target.taskId, article: row ? getArticle(ctx, row.id) : null } : null,
+  };
 }

@@ -234,9 +234,10 @@ dialog::backdrop { background: rgb(29 36 51 / .4); }
   .plan-day { gap: 12px; } .plan-row { gap: 12px; font-size: 15px; line-height: 1.35; } .plan-go { position: sticky; bottom: -6px; padding: 8px 0; background: var(--page); }
   .shelves { flex-direction: column; gap: 10px; } .shelf, .rail { width: 100%; } .rail { flex-direction: row; align-items: center; gap: 0; overflow-x: auto; scrollbar-width: none; } .rail-area, .rail-cat { flex: none; display: flex; } .rail-name, .rail-fold, .rail .count { display: none; } .rail-cat a, .rail-cat a.rail-sub { min-height: 44px; padding: 4px 12px; white-space: nowrap; } .rail > .text-link { flex: none; margin: 0 12px; }
   .edit-cols { flex-direction: column; align-items: stretch; } .edit-steps { flex: none; } .edit-side { width: 100%; } .step-group { flex-direction: column; gap: 0; } .edit-go { bottom: -6px; padding: 8px 0; } .topic-meta { flex-basis: 100%; flex-direction: row; align-items: center; gap: 10px; } .topic, .q-row { gap: 10px; } .queue-it { width: 96px; } .review { flex-wrap: wrap; padding: 12px 0; } .rounds { flex: 1 1 170px; }
-  .crowded .card-act { position: sticky; bottom: -6px; z-index: 1; padding-top: 6px; background: inherit; } .top nav { font-size: .875rem; gap: 0 6px; }
+  .crowded .card-act { position: sticky; bottom: -6px; z-index: 1; padding-top: 6px; background: inherit; } .top nav { font-size: .8125rem; gap: 0 4px; flex-wrap: nowrap; } .top nav span { display: none; }
   .item:not(.block) { flex-wrap: wrap; } .dock { padding-bottom: 12px; }
 }
 /* Too short to pin the add box: let the whole page scroll instead. */
 @media (max-height: 30rem) { #root { height: auto; min-height: 100dvh; overflow: visible; } .page { flex: 1 0 auto; overflow: visible; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.add-post { padding-block: 1.25rem; } .group-head select { padding: 0 6px; border-color: transparent; background: transparent; }

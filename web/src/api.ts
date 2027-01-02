@@ -2,9 +2,8 @@ import type { viewFocus, viewQueue, Action, ActionOptions } from '../../server/f
 import type { viewDay } from '../../server/history.ts';
 import type { listReviews } from '../../server/reviews.ts';
 import type { viewPlan } from '../../server/plans.ts';
-import type { viewDaily } from '../../server/daily.ts';
+import type { viewDaily, viewReading } from '../../server/daily.ts';
 import type { listRoutines } from '../../server/routines.ts';
-import type { listArticles } from '../../server/reading.ts';
 import type { viewDayPlan } from '../../server/dayplan.ts';
 import type { viewShelves } from '../../server/shelves.ts';
 import type { Category } from '../../server/tasks.ts';
@@ -26,7 +25,8 @@ export type Review = ReturnType<typeof listReviews>[number];
 export type PlanView = ReturnType<typeof viewPlan> & { direct?: boolean };
 export type DailyView = ReturnType<typeof viewDaily>;
 export type Routine = ReturnType<typeof listRoutines>[number];
-export type Article = ReturnType<typeof listArticles>[number];
+export type { Article } from '../../server/reading.ts';
+export type ReadingView = ReturnType<typeof viewReading>;
 export interface State { focus: FocusView; today: DayView['totals'] }
 export interface AreaRow { id: number; name: string; priority: import('../../server/context.ts').Priority | null; paused: boolean; archived: boolean; follow: import('../../server/context.ts').Follow | null }
 export interface Catalog { areas: AreaRow[]; categories: (Category & { starterSteps: string[] })[]; suggested: { name: string; categories: string[] }[]; goals: { id: number; title: string }[] }

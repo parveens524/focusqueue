@@ -44,7 +44,7 @@ function Day() {
     if (s.status === 'done') return app.toast({ text: `${s.label} is done for today.` });
     if (s.status === 'needs_definition') { location.hash = '#/settings/day'; return; }
     if (s.status === 'deferred') return app.toast({ text: s.reason ?? `${s.label} is set aside for today.` });
-    if (!s.taskId) { location.hash = s.kind === 'reading' ? '#/settings/reading' : `#/categories${s.categoryId ? `/${s.categoryId}` : ''}`; return; }
+    if (!s.taskId) { location.hash = s.kind === 'reading' ? '#/blogs' : `#/categories${s.categoryId ? `/${s.categoryId}` : ''}`; return; }
     if (s.taskId === f.current?.id) return app.toast({ text: 'You are on it now.' });
     if (await app.act('pin', {}, s.taskId)) app.toast({ text: `Up next: ${s.title}`, undo: () => void app.act('unpin') });
   };
