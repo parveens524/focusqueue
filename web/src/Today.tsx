@@ -76,7 +76,7 @@ export function Today() {
           {day.isToday && daily && daily.slots.length > 0 && <section><h2>Daily targets</h2>
             <ul className="list">{daily.slots.map((s) => (
               <li key={s.id} className="item"><div className="grow"><strong>{s.kind === 'reading' ? <a href="#/blogs">{s.label}</a> : s.label}</strong><p className="muted">{s.title ?? s.reason ?? `${s.minutes} min`}{s.title && s.reason && `. ${s.reason}`}</p></div>
-                {s.status === 'needs_definition' || (s.status === 'empty' && s.kind !== 'reading' && s.kind !== 'topic') ? <a href="#/settings/daily">Set up</a> : <span className={`badge s-${s.status}`}>{SLOT[s.status]}</span>}</li>
+                {s.status === 'needs_definition' || (s.status === 'empty' && s.kind !== 'reading' && s.kind !== 'topic') ? <a href="#/settings/day">Set up</a> : <span className={`badge s-${s.status}`}>{SLOT[s.status]}</span>}</li>
             ))}</ul></section>}
           {!day.isToday && day.slots.length > 0 && <p className="muted">Daily targets: {day.slots.map((s) => `${s.target} ${SLOT[s.status]?.toLowerCase()}`).join(', ')}</p>}
           {aside(day.isToday ? 'Set aside today' : 'Set aside', [...day.deferred, ...day.blocked])}

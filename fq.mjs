@@ -282,7 +282,7 @@ const commands = {
     const pid = existsSync(join(dataDir, 'server.pid')) && Number(readFileSync(join(dataDir, 'server.pid'), 'utf8'));
     let running = false;
     try { if (pid) { process.kill(pid, 0); running = true; } } catch { /* the PID file is stale */ }
-    if (running) fail('Stop the FocusQueue server first, or restore from Settings > Backups');
+    if (running) fail('Stop the FocusQueue server first, or restore from Settings > General');
     const { safety } = backups.restoreByName(ctx, rest[0]);
     print({ safety }, `Restored ${rest[0]}. Your previous data is in ${safety}`);
   },

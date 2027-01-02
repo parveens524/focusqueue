@@ -78,7 +78,7 @@ function Plan({ id }: { id: number }) {
           <button className="quiet" onClick={discard}>Discard</button>
         </div>
       )}
-      {!settings.ai.enabled && plan.status !== 'accepted' && <p className="small muted">Claude planning is off. <a href="#/settings/claude">Turn it on in Settings</a>. The local catalog covers system design and works offline.</p>}
+      {!settings.ai.enabled && plan.status !== 'accepted' && <p className="small muted">Claude planning is off. <a href="#/settings/general">Turn it on in Settings</a>. The local catalog covers system design and works offline.</p>}
       {plan.receipt && <p className="banner">{describe(plan.receipt)}</p>}
       {plan.status === 'accepted' && <div className="actions"><a className="button primary" href="#/">Go to focus</a><a className="button" href="#/queue">Open the queue</a>
         {!!plan.receipt?.taskIds.length && <button className="quiet" onClick={() => void moveTopics(app, plan.receipt!.taskIds, 'category').then((ok) => { if (ok) location.hash = '#/categories'; })}>Keep them in categories for now</button>}</div>}
